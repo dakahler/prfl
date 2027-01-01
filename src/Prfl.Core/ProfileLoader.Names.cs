@@ -37,6 +37,8 @@ public static partial class ProfileLoader
             var page = await server.StandardOutput.ReadLineAsync(cancel);
             if (page is null || SymbolServerPattern().Match(page) is not { Success: true } match)
                 throw new InvalidOperationException($"samply's symbol server didn't start. {(page is null ? await errors : page)}".Trim());
+            // Nothing else it prints matters, but it would stop if nobody read that.
+            _ = server.StandardOutput.ReadToEndAsync(cancel);
             var url = Uri.UnescapeDataString(match.Groups[1].Value) + "/symbolicate/v5";
 
             // Downloading symbols can take minutes, so there's no time limit.

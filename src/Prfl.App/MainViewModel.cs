@@ -53,6 +53,7 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
     private double[] _durations = [];
     private IRecording? _recording;
     private bool _stopEndsProgram;
+    private int _stopRequests;
     private bool _loading;
 
     /// <summary>
@@ -100,9 +101,9 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
     [NotifyPropertyChangedFor(nameof(HasFunction), nameof(GridSelection), nameof(SelectedFunctionId), nameof(TimelineNote), nameof(ExportTip))]
     private FunctionRow? _selectedFunction;
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanStop))]
-    private bool _isRecording;
+    /// <summary>A recording is in progress, or its result is being loaded. Another can't start until that's done.</summary>
+    [ObservableProperty] private bool _isRecording;
+    [ObservableProperty] private bool _canStop;
 
     /// <summary>The recording in progress. Stays until its result has been loaded.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowsWorkspace))] private LiveRecording? _live;
@@ -122,7 +123,6 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
 
     public bool HasFunction => SelectedFunction is not null;
     public bool HasProfile => _profile is not null;
-    public bool CanStop => IsRecording;
     /// <summary>Another recording can be looked at in the meantime, but without one there's nothing to show.</summary>
     public bool ShowsWorkspace => Live is not { FillsWindow: true };
     public string StatCount => Stats is { } s ? s.Count.ToString("N0") : "–";
@@ -176,12 +176,12 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
         }
         finally { IsBusy = false; }
 
-        await OpenAsync(imported.Path, saveSystemNames: true);
-        if (_path == imported.Path && _profile is { } profile)
+        if (await OpenAsync(imported.Path, saveSystemNames: true) && _profile is { } profile)
             Error = imported.Warning ?? (profile.IsMostlyUnnamed ? imported.NoNamesHelp : Error);
     }
 
-    public async Task OpenAsync(string path, bool isNewRecording = false, bool saveSystemNames = false)
+    /// <returns>Whether it was opened. If not, <see cref="Error"/> says why.</returns>
+    public async Task<bool> OpenAsync(string path, bool isNewRecording = false, bool saveSystemNames = false)
     {
         path = ProfileLoader.ProfileFor(path);
         Error = null;
@@ -204,6 +204,7 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
                 OnPropertyChanged(nameof(ShowsWorkspace));
             }
             Recent.Add(path);
+            return true;
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
         {
@@ -211,6 +212,7 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
             if (isMissing) Recent.Remove(path);
             Error = $"Couldn't open {Path.GetFileName(path)}. {(isMissing ? "It was moved or deleted." : e.Message)}";
             Status = _profile is null ? "No recording open." : Describe(_profile);
+            return false;
         }
         finally
         {
@@ -442,13 +444,18 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
             OnPropertyChanged(name);
     }
 
-    public async Task RecordAsync(RecordingOptions options)
+    /// <summary>The last recording that was started. Completes when its result has been loaded, or it has failed. Says whether it was saved.</summary>
+    public Task<bool> Recording { get; private set; } = Task.FromResult(false);
+
+    public Task RecordAsync(RecordingOptions options) => IsRecording ? Recording : Recording = RecordNowAsync(options);
+
+    private async Task<bool> RecordNowAsync(RecordingOptions options)
     {
         Error = null;
         if (SamplyRunner.Find() is not { } samply)
         {
             Error = "Couldn't find samply. Install it from github.com/mstange/samply, or set SAMPLY_PATH to its location.";
-            return;
+            return false;
         }
         using var watching = new CancellationTokenSource();
         try
@@ -459,30 +466,40 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
             var output = Path.Combine(SaveFolder, $"{fileName}-{DateTime.Now:yyyyMMdd-HHmmss}{ProfileLoader.Extension}");
             var live = new LiveRecording(name) { FillsWindow = !HasProfile };
             _recording = Recorder.Start(samply, options, output, new Progress<string>(text => live.Status = text));
-            IsRecording = true;
+            IsRecording = CanStop = true;
+            _stopRequests = 0;
             Live = live;
             _stopEndsProgram = options.AttachPid is null && !OperatingSystem.IsWindows();
             _ = WatchAsync(live, _recording, withChildren: options.AttachPid is null, watching.Token);
             var saved = await _recording.WaitAsync();
-            IsRecording = false;
+            CanStop = false;
             live.HasEnded = true;
             live.Status = "Loading the recording…";
             var warning = _recording.Warning;
-            await OpenAsync(saved, isNewRecording: true);
-            if (_profile is { IsProgramUnnamed: true })
-                Error = $"No function names were found for {name}, so its functions show as addresses. Build it with debug information, and record it without moving or stripping it afterwards.";
-            if (_profile is { LacksSamples: true })
-                Error = "This recording has far fewer samples than it should, so most calls are missing. This happens in virtual machines that don't support sampling.";
-            if (warning is not null) Error = warning;
+            var isOpen = await OpenAsync(saved, isNewRecording: true);
+            var problems = new List<string>();
+            if (!isOpen) problems.Add(Error!);
+            if (warning is not null) problems.Add(warning);
+            if (isOpen && _profile is { } profile)
+            {
+                if (profile.LacksSamples)
+                    problems.Add("This recording has far fewer samples than it should, so most calls are missing. This happens in virtual machines that don't support sampling.");
+                // Without any names at all, looking them up failed, and the warning says why.
+                if (profile.IsProgramUnnamed && (profile.IsSymbolicated || warning is null))
+                    problems.Add($"No function names were found for {name}, so its functions show as addresses. Build it with debug information, and record it without moving or stripping it afterwards.");
+            }
+            if (problems.Count > 0) Error = string.Join("\n", problems);
+            return true;
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
             Error = $"Recording failed. {e.Message}";
+            return false;
         }
         finally
         {
             watching.Cancel();
-            IsRecording = false;
+            IsRecording = CanStop = false;
             _recording = null;
             Live = null;
         }
@@ -499,10 +516,16 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
     private void Stop()
     {
         _recording?.Stop();
-        // A program that's asked to quit is recorded until it does.
         if (Live is not { } live) return;
-        if (!_stopEndsProgram) live.HasEnded = true;
-        live.Status = "Finishing the recording…";
+        if (!_stopEndsProgram)
+        {
+            live.HasEnded = true;
+            live.Status = "Finishing the recording…";
+            return;
+        }
+        // A program that's asked to quit is recorded until it does. It may ignore that, or ask the user something first.
+        _stopRequests++;
+        live.Status = $"Waiting for {live.Name} to quit. If it doesn't, choose Stop recording again to {(_stopRequests == 1 ? "insist" : "force it")}.";
     }
 
     [RelayCommand]

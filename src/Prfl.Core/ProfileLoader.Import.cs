@@ -60,17 +60,19 @@ public static partial class ProfileLoader
                     break;
                 default:
                     await ConvertWithSamply(samply!, source, temporary, cancel);
-                    // samply puts the time of the import there.
-                    if (kind == ImportKind.Etl) SetStartTime(temporary, recordedAt);
                     break;
             }
+            var length = TimeSpan.Zero;
             // Any program can write JSON, so check before keeping a copy.
             await using (var stream = File.OpenRead(temporary))
             {
                 if (await ReadJson<RawProfile>(stream, source, cancel) is not { Threads: { } threads, Meta: not null })
                     throw new InvalidDataException("This isn't a samply profile: it has no threads.");
                 if (kind != ImportKind.Samply && threads.All(t => t.Samples?.Stack is not { Length: > 0 })) throw new InvalidDataException("It has no samples.");
+                if (kind == ImportKind.Etl) length = LengthOf(threads);
             }
+            // samply puts the time of the import there. Windows last changed the file when the recording ended.
+            if (kind == ImportKind.Etl) SetStartTime(temporary, recordedAt - length);
 
             var destination = Path.Combine(folder, name + Extension);
             for (var i = 2; File.Exists(destination) && !await HaveSameContent(temporary, destination, cancel); i++)
@@ -105,6 +107,12 @@ public static partial class ProfileLoader
             });
         }
         finally { File.Delete(temporary); }
+    }
+
+    private static TimeSpan LengthOf(List<RawThread> threads)
+    {
+        var times = threads.Select(t => SampleTimes(t.Samples)).Where(t => t.Length > 0).ToList();
+        return times.Count == 0 ? TimeSpan.Zero : TimeSpan.FromMilliseconds(times.Max(t => t[^1]) - times.Min(t => t[0]));
     }
 
     private static async Task<ImportKind> Identify(string path, CancellationToken cancel)

@@ -15,7 +15,7 @@ public interface IRecording
     /// <summary>Waits for the recording to finish and returns the path of the saved file.</summary>
     Task<string> WaitAsync();
 
-    /// <summary>Stops recording and saves what there is.</summary>
+    /// <summary>Stops recording and saves what there is. Calling it again can help if the program doesn't quit.</summary>
     void Stop();
 }
 

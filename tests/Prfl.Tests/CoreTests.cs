@@ -903,6 +903,111 @@ public class RealRecordingTests
 /// <summary>Recordings whose durations don't matter, so they can run at the same time as other tests.</summary>
 public class RecordingStepTests
 {
+    [Theory]
+    [InlineData("\"stack\":[0,1,1]", "\"stack\":[0]")]
+    [InlineData("\"frame\":[0,1]", "\"frame\":[0,9]")]
+    [InlineData("\"prefix\":[null,0]", "\"prefix\":[1,0]")]
+    [InlineData("\"resource\":[-1,-1]", "\"resource\":[7,7]")]
+    [InlineData("\"threads\":[", "\"threads\":[null,")]
+    public async Task Damaged_files_are_refused(string part, string damage)
+    {
+        const string good = """
+            {"meta":{"interval":1,"symbolicated":true},"libs":[],"threads":[{"name":"main","processName":"tiny","pid":"1","tid":2,
+             "samples":{"stack":[0,1,1],"time":[0,1,2]},"stackTable":{"prefix":[null,0],"frame":[0,1]},
+             "frameTable":{"address":[-1,-1],"inlineDepth":[0,0],"func":[0,1]},"funcTable":{"name":[0,1],"resource":[-1,-1]},
+             "resourceTable":{"lib":[]},"stringArray":["main","work"]}]}
+            """;
+        Assert.Contains(part, good);
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(folder.FullName, "a.prfl");
+            await File.WriteAllTextAsync(path, good, TestContext.Current.CancellationToken);
+            await ProfileLoader.LoadAsync(path, cancel: TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(path, good.Replace(part, damage), TestContext.Current.CancellationToken);
+            await Assert.ThrowsAsync<InvalidDataException>(() => ProfileLoader.LoadAsync(path, cancel: TestContext.Current.CancellationToken));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task Saving_under_the_same_name_in_other_capitals_changes_nothing()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            string In(string name) => Path.Combine(folder.FullName, name);
+            await File.WriteAllTextAsync(In("a.prfl"), "content", TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(In("a.syms.json"), "names", TestContext.Current.CancellationToken);
+            Assert.SkipWhen(!File.Exists(In("A.prfl")), "This disk tells capitals apart.");
+            await ProfileLoader.SaveCopyAsync(In("a.prfl"), In("A.prfl"), TestContext.Current.CancellationToken);
+            Assert.Equal("content", await File.ReadAllTextAsync(In("a.prfl"), TestContext.Current.CancellationToken));
+            Assert.Equal("names", await File.ReadAllTextAsync(In("a.syms.json"), TestContext.Current.CancellationToken));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    /// <summary>Builds a small C program from files with the given content.</summary>
+    private static string Compile(string folder, params (string Name, string Code)[] files)
+    {
+        foreach (var (name, code) in files) File.WriteAllText(Path.Combine(folder, name), code);
+        // In two steps, because macOS needs the object files for the names.
+        var start = new System.Diagnostics.ProcessStartInfo("sh", ["-c", "cc -g -O1 -c *.c && cc *.o -o program"]) { WorkingDirectory = folder };
+        using var process = System.Diagnostics.Process.Start(start)!;
+        process.WaitForExit();
+        Assert.Equal(0, process.ExitCode);
+        return Path.Combine(folder, "program");
+    }
+
+    [Fact]
+    public async Task Different_functions_with_the_same_name_are_kept_apart()
+    {
+        var samply = SamplyRunner.Find();
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("PRFL_WORKLOAD") is null || samply is null || !OperatingSystem.IsMacOS(), "Needs PRFL_WORKLOAD and samply, on macOS.");
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            static string Code(string name, int turns) =>
+                $"__attribute__((noinline)) static void helper(void) {{ for (volatile int i = 0; i < {turns}; i++); }}\nvoid {name}(void) {{ helper(); }}\n";
+            var program = Compile(folder.FullName, ("quick.c", Code("quick", 3_000_000)), ("slow.c", Code("slow", 20_000_000)),
+                ("main.c", "void quick(void); void slow(void); int main(void) { for (int i = 0; i < 8; i++) { quick(); slow(); } }"));
+            var recording = Recorder.Start(samply!, new RecordingOptions { Program = program }, Path.Combine(folder.FullName, "a.prfl"));
+            var profile = await ProfileLoader.LoadAsync(await recording.WaitAsync(), cancel: TestContext.Current.CancellationToken);
+            double Median(string name) => profile.CallsByFunction[profile.Functions.Single(f => f.Name == name).Id].Select(c => c.DurationMs).Order().ElementAt(4);
+            Assert.True(Median("helper (slow.c)") > 3 * Median("helper (quick.c)"));
+            Assert.DoesNotContain(profile.Functions, f => f.Name == "helper");
+            Assert.Single(profile.Functions, f => f.Name == "main");
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task Stopping_again_ends_a_program_that_does_not_quit()
+    {
+        var samply = SamplyRunner.Find();
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("PRFL_WORKLOAD") is null || samply is null || !OperatingSystem.IsMacOS(), "Needs PRFL_WORKLOAD and samply, on macOS.");
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            // It ends by itself after 20 seconds, in case this fails.
+            var program = Compile(folder.FullName, ("main.c",
+                "#include <signal.h>\n#include <unistd.h>\nint main(void) { signal(SIGINT, SIG_IGN); signal(SIGTERM, SIG_IGN); alarm(20); for (volatile int i = 0;; i = 1); }"));
+            var recording = Recorder.Start(samply!, new RecordingOptions { Program = program }, Path.Combine(folder.FullName, "a.prfl"));
+            var saved = recording.WaitAsync();
+            await Task.Delay(1500, TestContext.Current.CancellationToken);
+            for (var i = 0; i < 2; i++)
+            {
+                recording.Stop();
+                await Task.Delay(300, TestContext.Current.CancellationToken);
+                Assert.False(saved.IsCompleted);
+            }
+            recording.Stop();
+            var profile = await ProfileLoader.LoadAsync(await saved.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken), cancel: TestContext.Current.CancellationToken);
+            Assert.True(profile.SampleCount > 100);
+        }
+        finally { folder.Delete(true); }
+    }
+
     [Fact]
     public async Task Stopping_early_still_saves_the_recording()
     {

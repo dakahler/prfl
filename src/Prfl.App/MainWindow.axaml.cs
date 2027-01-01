@@ -38,6 +38,7 @@ public partial class MainWindow : Window
         var autosave = new DispatcherTimer(TimeSpan.FromSeconds(3), DispatcherPriority.Background, (_, _) => SaveViews());
         autosave.Start();
         Closing += (_, _) => SaveViews();
+        Closing += OnClosingWhileRecording;
         Closed += (_, _) => autosave.Stop();
         ViewModel.CodeLineRequested += SourceCode.ShowLine;
         SourceCode.LineOpened += ViewModel.OpenInEditor;
@@ -59,6 +60,31 @@ public partial class MainWindow : Window
     }
 
     public MainViewModel ViewModel { get; }
+
+    private bool _closesAfterRecording;
+
+    // Without this, the recorded program and samply would keep running, and a recording on Windows would be lost.
+    private async void OnClosingWhileRecording(object? sender, WindowClosingEventArgs e)
+    {
+        if (!ViewModel.CanStop) return;
+        // Someone who closes the window again doesn't want to wait. Nor does a computer that's shutting down.
+        if (_closesAfterRecording || e.CloseReason == WindowCloseReason.OSShutdown)
+        {
+            ViewModel.StopCommand.Execute(null);
+            return;
+        }
+        e.Cancel = true;
+        if (OwnedWindows.OfType<StopWindow>().Any()) return;
+        if (!await new StopWindow().ShowDialog<bool>(this)) return;
+        _closesAfterRecording = true;
+        try
+        {
+            if (ViewModel.CanStop) ViewModel.StopCommand.Execute(null);
+            // If it couldn't be saved, stay open to say so.
+            if (await ViewModel.Recording) Close();
+        }
+        finally { _closesAfterRecording = false; }
+    }
 
     private async void OnOpen(object? sender, RoutedEventArgs e)
     {

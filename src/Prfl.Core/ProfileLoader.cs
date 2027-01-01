@@ -31,8 +31,16 @@ public static partial class ProfileLoader
     {
         if (!IsRecording(path))
             throw new InvalidDataException($"prfl only opens {Extension} files. If samply made this file, use Import.");
-        var (raw, rawSymbols) = await ReadFiles(path, saveSystemNames, cancel);
-        return await Task.Run(() => Build(path, raw, rawSymbols is null ? null : IndexSymbols(rawSymbols), cancel), cancel);
+        try
+        {
+            var (raw, rawSymbols) = await ReadFiles(path, saveSystemNames, cancel);
+            return await Task.Run(() => Build(path, raw, rawSymbols is null ? null : IndexSymbols(rawSymbols), cancel), cancel);
+        }
+        // The tables refer to each other by number, and any of those can be wrong in a damaged file.
+        catch (Exception e) when (e is IndexOutOfRangeException or ArgumentException or NullReferenceException or InvalidOperationException or OverflowException)
+        {
+            throw new InvalidDataException("The file is damaged, or a version of samply made it that prfl doesn't support.", e);
+        }
     }
 
     private static async Task<(RawProfile Profile, RawSymbols? Symbols)> ReadFiles(string path, bool saveSystemNames, CancellationToken cancel)
@@ -59,7 +67,7 @@ public static partial class ProfileLoader
     public static async Task SaveCopyAsync(string source, string destination, CancellationToken cancel = default)
     {
         if (!IsRecording(destination)) throw new InvalidDataException($"The file name must end in {Extension}.");
-        if (Path.GetFullPath(source) == Path.GetFullPath(destination)) return;
+        if (IsSameFile(source, destination)) return;
         var oldSymbols = FindSymbolFile(destination);
         await Task.Run(() =>
         {
@@ -69,6 +77,17 @@ public static partial class ProfileLoader
             if (FindSymbolFile(source) is { } symbols) File.Copy(symbols, SymbolPath(destination), overwrite: true);
         }, cancel);
         if (OperatingSystem.IsMacOS()) await ReadFiles(destination, saveSystemNames: true, cancel);
+    }
+
+    /// <summary>Most Mac and Windows disks ignore case in names, but not all.</summary>
+    private static bool IsSameFile(string a, string b)
+    {
+        (a, b) = (Path.GetFullPath(a), Path.GetFullPath(b));
+        if (a == b) return true;
+        if (!string.Equals(a, b, StringComparison.OrdinalIgnoreCase) || !File.Exists(b)) return false;
+        // If the disk tells them apart, both are in the folder.
+        return Path.GetDirectoryName(a) != Path.GetDirectoryName(b)
+            || Directory.EnumerateFiles(Path.GetDirectoryName(b)!).Count(f => string.Equals(Path.GetFileName(f), Path.GetFileName(b), StringComparison.OrdinalIgnoreCase)) == 1;
     }
 
     private static bool IsRecording(string path) => path.EndsWith(Extension, StringComparison.OrdinalIgnoreCase);
@@ -121,7 +140,7 @@ public static partial class ProfileLoader
         string path, RawProfile raw, Dictionary<string, LibrarySymbols>? symbols, CancellationToken cancel)
     {
         var functions = new List<FunctionInfo>();
-        var functionIds = new Dictionary<(string, string), int>();
+        var functionIds = new Dictionary<(string, string, string?), int>();
         var files = new List<string>();
         var fileIds = new Dictionary<string, int>();
         var calls = new List<List<Call>>();
@@ -134,6 +153,7 @@ public static partial class ProfileLoader
         var librarySymbols = libraries
             .Select(l => symbols?.GetValueOrDefault(Key(l.DebugName, l.CodeId)) ?? symbols?.GetValueOrDefault(Key(l.DebugName, null)))
             .ToArray();
+        var namesakes = FindNamesakes(libraries, librarySymbols);
 
         var timesPerThread = raw.Threads!.Select(t => SampleTimes(t.Samples)).ToArray();
         var origin = timesPerThread.Where(t => t.Length > 0).Select(t => t[0]).DefaultIfEmpty(0).Min();
@@ -183,12 +203,17 @@ public static partial class ProfileLoader
             IsSymbolicated = symbols is not null || raw.Meta.Symbolicated == true,
         };
 
-        int FunctionId(string name, string module)
+        // The file is only needed for a function that shares its name with another one.
+        int FunctionId(string name, string module, string? file = null)
         {
-            if (functionIds.TryGetValue((name, module), out var id)) return id;
+            string? label = null;
+            if (namesakes.GetValueOrDefault((name, module)) is { } sameName && (file is null || !sameName.TryGetValue(file, out label)))
+                (file, label) = sameName.First();
+            else if (label is null) file = null;
+            if (functionIds.TryGetValue((name, module, file), out var id)) return id;
             id = functions.Count;
-            functionIds.Add((name, module), id);
-            functions.Add(new FunctionInfo(id, SwiftNames.Decode(name), module));
+            functionIds.Add((name, module, file), id);
+            functions.Add(new FunctionInfo(id, SwiftNames.Decode(name) + (label is null ? "" : $" ({label})"), module));
             calls.Add([]);
             return id;
         }
@@ -219,7 +244,11 @@ public static partial class ProfileLoader
             {
                 if (index < 0 || result[index] is not null) continue;
                 chain.Clear();
-                for (int? s = index; s is { } node; s = stackTable.Prefix[node]) chain.Add(stackTable.Frame[node]);
+                for (int? s = index; s is { } node; s = stackTable.Prefix[node])
+                {
+                    if (chain.Count == stackTable.Frame.Length) throw new InvalidDataException("The file is damaged: a call stack never ends.");
+                    chain.Add(stackTable.Frame[node]);
+                }
                 var entries = new List<StackEntry>(chain.Count + 8);
                 for (var i = chain.Count - 1; i >= 0; i--)
                 {
@@ -249,7 +278,9 @@ public static partial class ProfileLoader
                     for (var i = 0; i < names.Length; i++)
                     {
                         var (name, file, line) = names[names.Length - 1 - i];
-                        entries[i] = new StackEntry(FunctionId(name, module), address, i == names.Length - 1, FileId(file), line);
+                        // The code of a function can come from another file, so go by where most of it is from.
+                        var home = i == 0 ? librarySymbols[library]!.HomeOf(address) : file;
+                        entries[i] = new StackEntry(FunctionId(name, module, home), address, i == names.Length - 1, FileId(file), line);
                     }
                     return entries;
                 }
@@ -259,6 +290,30 @@ public static partial class ProfileLoader
         }
 
         static InvalidDataException Missing(string table) => new($"The profile has no {table}. It may come from an unsupported samply version.");
+    }
+
+    /// <summary>
+    /// Finds different functions with the same name in one module, such as static functions in C. They start at
+    /// different addresses, and most of their code comes from different files. Only one of these isn't enough: a compiler
+    /// can make several copies of a function, and inlined code can come from anywhere.
+    /// </summary>
+    /// <returns>For each such name, the files of its functions, and a short form of each that tells them apart.</returns>
+    private static Dictionary<(string Name, string Module), SortedDictionary<string, string>> FindNamesakes(List<RawLib> libraries, LibrarySymbols?[] symbols)
+    {
+        var result = new Dictionary<(string, string), SortedDictionary<string, string>>();
+        var homes = symbols.SelectMany((s, i) => (s?.Functions ?? []).Select(f => (f.Name, Module: libraries[i].Name ?? "", f.Home)));
+        foreach (var group in homes.GroupBy(f => (f.Name, f.Module)))
+        {
+            var files = group.Select(f => f.Home).Distinct().ToList();
+            if (files.Count < 2) continue;
+            var parts = files.Select(f => f.Split('/', '\\')).ToList();
+            var length = 1;
+            while (length < parts.Max(p => p.Length) && parts.Select(p => Tail(p, length)).Distinct().Count() < files.Count) length++;
+            result[group.Key] = new(files.Select((f, i) => (f, i)).ToDictionary(f => f.f, f => Tail(parts[f.i], length)), StringComparer.Ordinal);
+        }
+        return result;
+
+        static string Tail(string[] parts, int length) => string.Join('/', parts.TakeLast(length));
     }
 
     private static double[] SampleTimes(RawSamples? samples)
@@ -288,6 +343,8 @@ public static partial class ProfileLoader
     private sealed class LibrarySymbols
     {
         private readonly Dictionary<long, (string Function, string? File, int Line)[]> _names = [];
+        private readonly Dictionary<long, long> _starts = [];
+        private readonly Dictionary<long, (string Name, string Home)> _functions = [];
 
         public LibrarySymbols(string[] strings, RawLibrarySymbols raw)
         {
@@ -302,8 +359,18 @@ public static partial class ProfileLoader
                     ? [.. frames.Select(f => (strings[f.Function ?? symbol.Symbol], isShared || f.File is not { } file ? null : strings[file],
                         f.Line is null ? 0 : isShared ? StackEntry.UnreliableLine : (int)f.Line))]
                     : [(strings[symbol.Symbol], null, 0)];
+                _starts[pair[0]] = symbol.Rva;
             }
+            foreach (var function in _names.GroupBy(n => _starts[n.Key]))
+                if (function.Select(n => n.Value[^1]).Where(f => f.File is not null).GroupBy(f => (f.Function, File: f.File!))
+                        .OrderByDescending(f => f.Count()).ThenBy(f => f.Key.File, StringComparer.Ordinal).FirstOrDefault() is { } most)
+                    _functions[function.Key] = most.Key;
         }
+
+        /// <summary>Functions that aren't inlined, with the file that most of their code comes from, if that's known.</summary>
+        public IEnumerable<(string Name, string Home)> Functions => _functions.Values;
+
+        public string? HomeOf(long address) => _starts.TryGetValue(address, out var start) && _functions.TryGetValue(start, out var function) ? function.Home : null;
 
         public (string Function, string? File, int Line)[]? Lookup(long address) => _names.GetValueOrDefault(address);
     }

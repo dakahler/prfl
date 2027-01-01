@@ -61,13 +61,22 @@ Where I'd look first if something fails:
 - **The rate stays at 1,000 per second.** `-setprofint` may be missing from older versions of `wpr`. The helper then reports `ready-default-rate`.
 - **The pipe doesn't connect** between the normal and the elevated process.
 - **`samply import` crashes or finds no samples.** See samply issues [#418](https://github.com/mstange/samply/issues/418) and [#348](https://github.com/mstange/samply/issues/348). Both are closed, and should be fixed in 0.13.1.
+- **`wpr -start` fails because something else is recording.** The profile uses the session `NT Kernel Logger`, and only one program can have that name. Another profiler, or a helper that was killed, may hold it. `wpr -cancel` only ends recordings that wpr made, which could be someone else's, so ask before running it.
+- **samply can't read or delete the trace.** The elevated `wpr` writes it, and samply reads it with normal rights. It should inherit access from the temporary folder.
 - **Names are missing.** Check `debugName` and `breakpadId` under `libs` in the recording, and that the PDB is where the program was built.
+
+Known gaps, to fix once recording works:
+
+- **Nothing limits the size of the trace.** It covers every program, with a stack for each sample and thread switch. Show the size while recording, and stop before the disk is full.
+- **A helper that's killed leaves the system changed.** Nothing resets the sample rate, and the trace may keep running. If only prfl ends, the pipe closes and the helper cleans up.
 
 samply reads the code of the program it attaches to. If the program has changed that code, macOS kills a samply that has the hardened runtime (exit code 137, “Code Signature Invalid” in its crash report). Notarizing needs that runtime, so `samply.entitlements` has `allow-unsigned-executable-memory`. OrcaSlicer with Bambu's network plugin is an example.
 
 On macOS, `ProfilableCopy` makes copies of apps with the hardened runtime that can be recorded. The copy keeps the mark that macOS gives downloads, and still opens if the original was allowed before. Don't remove that mark, and don't copy the original's entitlements: macOS doesn't start an app that claims some of them without the developer's signature.
 
 The panel shown while recording (`LiveRecording`) asks the system about the program four times a second through `ProcessActivity`. The clock starts when `IRecording.ProcessId` is known. Windows may refuse access to a program with administrator rights, and the panel then says so. On Windows it doesn't count programs that the recorded one starts.
+
+**Stop recording** asks a program that prfl started on macOS to quit (SIGINT). A second click sends SIGTERM and a third SIGKILL, and samply saves the recording each time. Closing the window while recording asks first (`StopWindow`).
 
 An imported recording has no operating system name, so the Summary tab leaves out that line.
 
@@ -113,6 +122,8 @@ Running the app always uses the real data folder on macOS, even with another `HO
 - **The histogram comes first.** From any view, it should be easy to get to the histogram of the selected function. Choosing a function in the list opens it, except in the **Timeline** and **Code** tabs, which stay open and follow the selection. Double-clicking opens it from the timeline too.
 
 ## How calls are worked out
+
+Functions are told apart by name and module. Different ones can share both, such as static functions in C. `ProfileLoader.FindNamesakes` finds those by their start addresses and main source files, and adds the file to the name: `helper (slow.c)`. Don't tell all functions apart by file, because inlined code can come from another one. Functions that are always inlined have no start address, so those with the same name still merge.
 
 `CallReconstructor` treats a function at the same depth in consecutive samples as one call, unless the return address in one of its callers changed. Calls from the same place with no sample in between therefore merge, and very short calls are missed. samply sometimes takes no samples for tens of milliseconds, which can also merge two calls. The README explains these limits to users.
 

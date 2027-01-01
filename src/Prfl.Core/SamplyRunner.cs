@@ -24,7 +24,7 @@ public sealed partial class SamplyRunner : IRecording
     private readonly string _outputPath;
     private readonly IProgress<string>? _status;
     private readonly StringBuilder _log = new();
-    private bool _stopped;
+    private int _stops;
     private string? _programPath;
 
     private SamplyRunner(Process process, RecordingOptions options, string outputPath, IProgress<string>? status) =>
@@ -123,7 +123,7 @@ public sealed partial class SamplyRunner : IRecording
         string log;
         lock (_log) log = _log.ToString().Trim();
         // Interrupted before it has started recording, samply either exits with 130 or gives unrelated advice about system commands.
-        if (_process.ExitCode == 130 || _stopped && log.Contains("Could not obtain the root task"))
+        if (_process.ExitCode == 130 || _stops > 0 && log.Contains("Could not obtain the root task"))
             throw new InvalidOperationException("It was stopped before samply had started recording."
                 + (OperatingSystem.IsMacOS() ? " If macOS asks for permission to control another process, allow it and try again." : ""));
         // 128 + SIGKILL. samply as signed by "samply setup" lacks an entitlement that the published app's copy has.
@@ -135,15 +135,18 @@ public sealed partial class SamplyRunner : IRecording
             : $"samply didn't save a profile (exit code {_process.ExitCode}).");
     }
 
-    /// <summary>Stops recording and lets samply save what it has.</summary>
+    /// <summary>
+    /// Stops recording and lets samply save what it has. If samply started the program, this asks the program to quit.
+    /// Calling it again insists, and a third time ends the program without asking.
+    /// </summary>
     public void Stop()
     {
         if (_process.HasExited) return;
-        _stopped = true;
+        _stops++;
         ReadProgramPath();
         // samply ignores Ctrl+C while a program it launched is running, so interrupt that program instead.
         if (_options.AttachPid is null)
-            Process.Start(new ProcessStartInfo("pkill") { ArgumentList = { "-INT", "-P", _process.Id.ToString() } })?.Dispose();
+            Process.Start(new ProcessStartInfo("pkill") { ArgumentList = { _stops switch { 1 => "-INT", 2 => "-TERM", _ => "-KILL" }, "-P", _process.Id.ToString() } })?.Dispose();
         else
             _ = Kill(_process.Id, 2);
     }

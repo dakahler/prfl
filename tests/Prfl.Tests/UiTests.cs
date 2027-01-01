@@ -139,6 +139,73 @@ public class UiTests
     }
 
     [Fact]
+    public async Task Closing_the_window_asks_to_save_the_recording()
+    {
+        var workload = Environment.GetEnvironmentVariable("PRFL_WORKLOAD");
+        Assert.SkipWhen(workload is null || Prfl.Core.SamplyRunner.Find() is null || OperatingSystem.IsWindows(), "Needs PRFL_WORKLOAD and samply, on macOS.");
+        await Session.Value.Dispatch(async () =>
+        {
+            var folder = Directory.CreateTempSubdirectory();
+            var window = new MainWindow();
+            var vm = window.ViewModel;
+            vm.SaveFolder = folder.FullName;
+            window.Show();
+            var closed = false;
+            window.Closed += (_, _) => closed = true;
+            try
+            {
+                var recording = vm.RecordAsync(new() { Program = workload });
+                Assert.Same(recording, vm.RecordAsync(new() { Program = workload })); // Only one at a time.
+                while (vm.Live is { Points.Count: < 2 }) await Task.Delay(50);
+
+                async Task Answer(bool stop)
+                {
+                    window.Close();
+                    var question = Assert.IsType<StopWindow>(Assert.Single(window.OwnedWindows));
+                    await Settle();
+                    SaveScreenshot(question, "closing.png");
+                    var button = question.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "StopButton" == stop);
+                    button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    await Settle();
+                }
+                await Answer(stop: false);
+                Assert.False(closed);
+                Assert.True(vm.CanStop);
+                await Answer(stop: true);
+                await recording;
+                await Settle();
+                Assert.True(closed);
+                Assert.Single(Directory.GetFiles(folder.FullName, "*.prfl"));
+                Assert.Single(Directory.GetFiles(folder.FullName, "*.syms.json"));
+            }
+            finally
+            {
+                if (!closed) window.Close();
+                folder.Delete(true);
+            }
+            return true;
+        }, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public Task A_damaged_recording_leaves_the_open_one_alone() => InApp(async window =>
+    {
+        var vm = window.ViewModel;
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(folder.FullName, "damaged.prfl");
+            await File.WriteAllTextAsync(path, """{"meta":{"interval":1},"threads":[null]}""");
+            var open = vm.Profile;
+            Assert.False(await vm.OpenAsync(path));
+            Assert.StartsWith("Couldn't open damaged.prfl.", vm.Error);
+            Assert.Same(open, vm.Profile);
+            Assert.False(vm.IsBusy);
+        }
+        finally { folder.Delete(true); }
+    });
+
+    [Fact]
     public Task The_open_recording_stays_visible_while_recording() => InApp(window =>
     {
         var vm = window.ViewModel;
