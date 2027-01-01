@@ -1,0 +1,26 @@
+bin/
+obj/
+.vs/
+*.user
+.DS_Store
+__pycache__/
+
+# Made by packaging/release.py
+artifacts/
+
+# Keys and certificates must never be in the repository.
+*.p8
+*.p12
+*.pfx
+*.key
+*.pem
+*.cer
+*.certSigningRequest
+*.provisionprofile
+*.mobileprovision
+.env
+.env.*
+Secret/
+
+# Private notes for agents.
+CLAUDE.local.md

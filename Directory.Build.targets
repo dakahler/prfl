@@ -1,0 +1,8 @@
+<Project>
+  <!--
+    Turns off Avalonia's build-time telemetry by replacing its target with an empty one. This does the same
+    as setting AVALONIA_TELEMETRY_OPTOUT=1, without every developer needing to set it. Avalonia allows this
+    for builds with no Avalonia licence or a paid one, but not for its free Community or trial tools licences.
+  -->
+  <Target Name="AvaloniaStats" />
+</Project>

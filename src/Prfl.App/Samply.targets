@@ -1,0 +1,76 @@
+<Project>
+  <!--
+    Adds samply to a published app, in a "samply" folder next to it. To publish without it, use
+    -p:BundleSamply=false. After changing the version, update the hashes from the release's sha256.sum file and run
+    third-party/samply/make-notices.py again.
+  -->
+  <PropertyGroup>
+    <BundleSamply Condition="'$(BundleSamply)' == ''">true</BundleSamply>
+    <SamplyVersion>0.13.1</SamplyVersion>
+    <!-- "-" signs for local use. To distribute the Mac app, set this to a Developer ID. -->
+    <SamplySigningIdentity Condition="'$(SamplySigningIdentity)' == ''">-</SamplySigningIdentity>
+    <SamplyNotices>$(MSBuildThisFileDirectory)../../third-party/samply/THIRD-PARTY-NOTICES.txt</SamplyNotices>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <SamplyTarget>x86_64-pc-windows-msvc</SamplyTarget>
+    <SamplyArchive>.zip</SamplyArchive>
+    <SamplyHash>8fed74dac18197bbb2520125b0199255e09709bed7903a7672a06225a5d7e976</SamplyHash>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'osx-arm64'">
+    <SamplyTarget>aarch64-apple-darwin</SamplyTarget>
+    <SamplyArchive>.tar.xz</SamplyArchive>
+    <SamplyHash>7597239aa3769e75058be5ed359dbfe067f5e7714a5f052c45dd81d509aec17f</SamplyHash>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'osx-x64'">
+    <SamplyTarget>x86_64-apple-darwin</SamplyTarget>
+    <SamplyArchive>.tar.xz</SamplyArchive>
+    <SamplyHash>a57f05f9162d06c36df6d51425d976ac774a8cd6dbd84050e6303fa8bf813998</SamplyHash>
+  </PropertyGroup>
+
+  <Target Name="BundleSamply" AfterTargets="Publish" Condition="'$(BundleSamply)' == 'true'">
+    <Message Importance="high" Condition="'$(SamplyTarget)' == ''"
+             Text="samply isn't included, because it's only bundled for win-x64, osx-arm64 and osx-x64. Choose one with -r." />
+    <CallTarget Targets="_CopySamply" Condition="'$(SamplyTarget)' != ''" />
+  </Target>
+
+  <Target Name="_SetSamplyPaths">
+    <PropertyGroup>
+      <_SamplyCache>$(MSBuildProjectDirectory)/obj/samply-$(SamplyVersion)/</_SamplyCache>
+      <_SamplyFile>samply-$(SamplyTarget)$(SamplyArchive)</_SamplyFile>
+      <_SamplyFiles>$(_SamplyCache)$(SamplyTarget)/</_SamplyFiles>
+      <_SamplyOutput>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PublishDir)', 'samply'))</_SamplyOutput>
+      <_SamplyIsMac Condition="$(RuntimeIdentifier.StartsWith('osx-'))">true</_SamplyIsMac>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="_CopySamply" DependsOnTargets="_SetSamplyPaths;_DownloadSamply">
+    <RemoveDir Directories="$(_SamplyFiles);$(_SamplyOutput)" />
+    <MakeDir Directories="$(_SamplyFiles);$(_SamplyOutput)" />
+    <Unzip Condition="'$(SamplyArchive)' == '.zip'" SourceFiles="$(_SamplyCache)$(_SamplyFile)" DestinationFolder="$(_SamplyFiles)" />
+    <Exec Condition="'$(SamplyArchive)' != '.zip'" Command="tar -xf &quot;$(_SamplyCache)$(_SamplyFile)&quot; -C &quot;$(_SamplyFiles)&quot; --strip-components 1" />
+    <ItemGroup>
+      <_SamplyContent Include="$(_SamplyFiles)samply" Condition="'$(_SamplyIsMac)' == 'true'" />
+      <_SamplyContent Include="$(_SamplyFiles)samply.exe" Condition="'$(_SamplyIsMac)' != 'true'" />
+      <_SamplyContent Include="$(_SamplyFiles)LICENSE-*;$(SamplyNotices)" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_SamplyContent)" DestinationFolder="$(_SamplyOutput)" />
+    <!-- Attaching to a running process on macOS needs this signature. It's what "samply setup" does, with one more entitlement. -->
+    <Exec Condition="'$(_SamplyIsMac)' == 'true' and $([MSBuild]::IsOSPlatform('OSX'))" StandardErrorImportance="low"
+          Command="codesign --force --options runtime --sign &quot;$(SamplySigningIdentity)&quot; --entitlements &quot;$(MSBuildThisFileDirectory)samply.entitlements&quot; &quot;$(_SamplyOutput)samply&quot;" />
+    <Warning Condition="'$(_SamplyIsMac)' == 'true' and !$([MSBuild]::IsOSPlatform('OSX'))"
+             Text="samply can only be signed on a Mac, so this copy can't attach to running processes until it's signed. Publish on a Mac instead." />
+    <Message Importance="high" Text="samply $(SamplyVersion) -> $(_SamplyOutput)" />
+  </Target>
+
+  <Target Name="_DownloadSamply" DependsOnTargets="_SetSamplyPaths">
+    <DownloadFile Condition="!Exists('$(_SamplyCache)$(_SamplyFile)')" DestinationFolder="$(_SamplyCache)" Retries="2"
+                  SourceUrl="https://github.com/mstange/samply/releases/download/samply-v$(SamplyVersion)/$(_SamplyFile)" />
+    <VerifyFileHash File="$(_SamplyCache)$(_SamplyFile)" Hash="$(SamplyHash)" />
+    <!-- Don't keep a damaged download, so that the next attempt starts again. -->
+    <OnError ExecuteTargets="_DeleteSamplyDownload" />
+  </Target>
+
+  <Target Name="_DeleteSamplyDownload">
+    <Delete Files="$(_SamplyCache)$(_SamplyFile)" />
+  </Target>
+</Project>

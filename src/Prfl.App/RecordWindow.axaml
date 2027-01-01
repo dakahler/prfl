@@ -1,0 +1,70 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:Prfl.App" x:Class="Prfl.App.RecordWindow" x:DataType="app:RecordingForm"
+        Title="Record" Width="620" SizeToContent="Height" CanResize="False" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource PageBrush}">
+  <StackPanel Margin="20" Spacing="14">
+    <Border Classes="card" Padding="12,10" IsVisible="{Binding CannotSample}">
+      <TextBlock TextWrapping="Wrap" Text="Windows can't take samples in a virtual machine on an ARM processor, such as Parallels on a Mac with Apple silicon. You can record here, but most calls will be missing." />
+    </Border>
+    <StackPanel Orientation="Horizontal" Spacing="16">
+      <RadioButton Content="Start a program" IsChecked="{Binding !Attach}" GroupName="mode" />
+      <RadioButton Content="Attach to a running process" IsChecked="{Binding Attach}" GroupName="mode" />
+    </StackPanel>
+    <StackPanel Spacing="10" IsVisible="{Binding !Attach}">
+      <StackPanel Spacing="4">
+        <TextBlock Classes="caption" Text="Program" />
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Content="Browse…" Click="OnBrowse" Margin="8,0,0,0" />
+          <TextBox Text="{Binding Program}" />
+        </DockPanel>
+      </StackPanel>
+      <StackPanel Spacing="4"><TextBlock Classes="caption" Text="Arguments" /><TextBox Text="{Binding Arguments}" /></StackPanel>
+      <StackPanel Spacing="4">
+        <TextBlock Classes="caption" Text="Working folder" />
+        <TextBox Text="{Binding WorkingDirectory}" PlaceholderText="Same folder as the program" />
+      </StackPanel>
+    </StackPanel>
+    <StackPanel Spacing="4" IsVisible="{Binding Attach}">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="Refresh" Command="{Binding RefreshProcessesCommand}" Margin="8,0,0,0" />
+        <TextBox Text="{Binding ProcessSearch}" PlaceholderText="Search by name, window title or ID" VerticalContentAlignment="Center" />
+      </DockPanel>
+      <Border Classes="card" Padding="1" Margin="0,4">
+        <DataGrid Name="ProcessGrid" Height="260" ItemsSource="{Binding Processes}" SelectedItem="{Binding SelectedProcess}" IsReadOnly="True"
+                  SelectionMode="Single" CanUserResizeColumns="True" GridLinesVisibility="None" DoubleTapped="OnProcessDoubleTapped">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="Process" Binding="{Binding Name}" Width="*" MinWidth="140" />
+            <DataGridTextColumn Header="Window" Binding="{Binding WindowTitle}" Width="*" />
+            <DataGridTextColumn Header="ID" Binding="{Binding Id}" CellStyleClasses="number" Width="70" />
+            <DataGridTextColumn Header="Started" Binding="{Binding StartedText}" SortMemberPath="Started" Width="150" />
+            <DataGridTextColumn Header="Note" Binding="{Binding Note}" Width="90" />
+          </DataGrid.Columns>
+        </DataGrid>
+      </Border>
+      <Border Classes="card" Padding="12,10" Margin="0,0,0,4" IsVisible="{Binding CopyText, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <StackPanel Spacing="10">
+          <TextBlock TextWrapping="Wrap" Text="{Binding CopyText}" />
+          <Button Name="CopyButton" Content="Open a copy" Command="{Binding OpenCopyCommand}" />
+        </StackPanel>
+      </Border>
+      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding CopyStatus}" IsVisible="{Binding CopyStatus, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <CheckBox Content="Show system processes" IsChecked="{Binding ShowSystemProcesses}" />
+      <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding NeedsSamplySetup}"
+                 Text="On macOS, samply has to be signed once before attaching. The README explains how, under “Set up”. macOS may also ask for permission." />
+    </StackPanel>
+    <StackPanel Spacing="4">
+      <TextBlock Classes="caption" Text="Samples per second" />
+      <ComboBox ItemsSource="{Binding Rates}" SelectedItem="{Binding Rate}" MinWidth="120" />
+      <TextBlock Classes="caption" TextWrapping="Wrap"
+                 Text="Higher rates catch shorter calls, but slow the program more and make larger files." />
+    </StackPanel>
+    <CheckBox Content="Download names for Windows system functions from Microsoft" IsChecked="{Binding UseSymbolServer}"
+              IsVisible="{Binding IsWindows}" />
+    <TextBlock Text="{Binding Problem}" TextWrapping="Wrap" Foreground="{DynamicResource HighlightBrush}"
+               IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+      <Button Content="Cancel" IsCancel="True" Click="OnCancel" />
+      <Button Content="Start recording" Classes="accent" IsDefault="True" Click="OnStart" />
+    </StackPanel>
+  </StackPanel>
+</Window>

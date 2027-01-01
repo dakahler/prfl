@@ -1,0 +1,16 @@
+<Project>
+  <!-- Adds the licences of prfl and everything it includes to a published app. samply's are in its own folder. -->
+  <Target Name="AddLicenses" AfterTargets="Publish">
+    <PropertyGroup>
+      <_Root>$(MSBuildThisFileDirectory)../../</_Root>
+      <_LicenseOutput>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PublishDir)', 'licenses'))</_LicenseOutput>
+      <!-- Only self-contained apps include .NET. -->
+      <_RuntimePack Condition="'$(SelfContained)' == 'true'">@(ResolvedRuntimePack->WithMetadataValue('FrameworkName', 'Microsoft.NETCore.App')->'%(PackageDirectory)')</_RuntimePack>
+    </PropertyGroup>
+    <Copy SourceFiles="$(_Root)LICENSE;$(_Root)third-party/THIRD-PARTY-NOTICES.txt"
+          DestinationFiles="$(_LicenseOutput)prfl-LICENSE.txt;$(_LicenseOutput)THIRD-PARTY-NOTICES.txt" />
+    <Copy Condition="'$(SelfContained)' == 'true'"
+          SourceFiles="$(_RuntimePack)/LICENSE.TXT;$(_RuntimePack)/THIRD-PARTY-NOTICES.TXT"
+          DestinationFiles="$(_LicenseOutput)DotNet-LICENSE.txt;$(_LicenseOutput)DotNet-THIRD-PARTY-NOTICES.txt" />
+  </Target>
+</Project>

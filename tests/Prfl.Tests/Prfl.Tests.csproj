@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <PackageReference Include="Avalonia.Headless" Version="12.2.2" />
+    <ProjectReference Include="../../src/Prfl.App/Prfl.App.csproj" />
+    <Content Include="../../src/Prfl.App/samply.entitlements;../workload/changes_itself.c" LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../fixtures/doom.*" LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

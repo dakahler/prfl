@@ -1,0 +1,101 @@
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Prfl.App.App" Name="prfl" RequestedThemeVariant="Default">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="PageBrush" Color="#f9f9f9" />
+          <SolidColorBrush x:Key="SurfaceBrush" Color="#ffffff" />
+          <SolidColorBrush x:Key="LineBrush" Color="#e2e2e2" />
+          <SolidColorBrush x:Key="InkBrush" Color="#191919" />
+          <SolidColorBrush x:Key="MutedInkBrush" Color="#666666" />
+          <SolidColorBrush x:Key="SeriesBrush" Color="#257de0" />
+          <SolidColorBrush x:Key="InactiveBrush" Color="#c9c9c9" />
+          <SolidColorBrush x:Key="HighlightBrush" Color="#f47230" />
+          <SolidColorBrush x:Key="OnSeriesBrush" Color="#ffffff" />
+          <SolidColorBrush x:Key="OnHighlightBrush" Color="#191919" />
+          <SolidColorBrush x:Key="OwnCodeBrush" Color="#c4dcf7" />
+          <SolidColorBrush x:Key="OtherCodeBrush" Color="#e4e4e4" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="PageBrush" Color="#0b0b0b" />
+          <SolidColorBrush x:Key="SurfaceBrush" Color="#191919" />
+          <SolidColorBrush x:Key="LineBrush" Color="#333333" />
+          <SolidColorBrush x:Key="InkBrush" Color="#efefef" />
+          <SolidColorBrush x:Key="MutedInkBrush" Color="#9c9c9c" />
+          <SolidColorBrush x:Key="SeriesBrush" Color="#338ced" />
+          <SolidColorBrush x:Key="InactiveBrush" Color="#4a4a4a" />
+          <SolidColorBrush x:Key="HighlightBrush" Color="#e76624" />
+          <SolidColorBrush x:Key="OnSeriesBrush" Color="#0b0b0b" />
+          <SolidColorBrush x:Key="OnHighlightBrush" Color="#0b0b0b" />
+          <SolidColorBrush x:Key="OwnCodeBrush" Color="#1f4470" />
+          <SolidColorBrush x:Key="OtherCodeBrush" Color="#383838" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme DensityStyle="Compact" />
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
+    <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
+    <Style Selector="TextBlock.muted"><Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}" /></Style>
+    <Style Selector="TextBlock.caption">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}" />
+    </Style>
+    <Style Selector="TextBlock.live">
+      <Setter Property="FontSize" Value="22" />
+      <Setter Property="FontFeatures" Value="tnum" />
+    </Style>
+    <Style Selector="TextBlock.heading">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="DataGrid">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="RowHeight" Value="24" />
+      <Setter Property="ColumnHeaderHeight" Value="28" />
+    </Style>
+    <Style Selector="DataGridCell"><Setter Property="FontSize" Value="12" /><Setter Property="MinHeight" Value="24" /></Style>
+    <Style Selector="DataGridCell.number TextBlock"><Setter Property="HorizontalAlignment" Value="Right" /></Style>
+    <Style Selector="TabStripItem">
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="MinHeight" Value="26" />
+      <Setter Property="Padding" Value="8,3" />
+    </Style>
+    <Style Selector="Border.swatch">
+      <Setter Property="Width" Value="11" />
+      <Setter Property="Height" Value="11" />
+      <Setter Property="CornerRadius" Value="2" />
+      <Setter Property="Margin" Value="8,0,4,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.right"><Setter Property="HorizontalAlignment" Value="Right" /></Style>
+    <Style Selector="Button.row">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="8,4" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <!-- Rows are disabled while a recording loads. The theme's gray background would look as if all were selected. -->
+    <Style Selector="Button.row:disabled /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent" /></Style>
+    <Style Selector="TextBlock.target"><Setter Property="FontWeight" Value="Bold" /></Style>
+    <Style Selector="Button.expander">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Width" Value="18" />
+      <Setter Property="Height" Value="20" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.expander.open Path"><Setter Property="RenderTransform" Value="rotate(90deg)" /></Style>
+  </Application.Styles>
+</Application>

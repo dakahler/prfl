@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The artifact configuration to paste into SignPath. It signs prfl's own programs in the Windows zip.
+  SignPath Foundation doesn't allow signing other projects' programs, so samply, .NET and the libraries stay as they are.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file-set product-name="prfl" product-version="${version}">
+      <include path="prfl/prfl.exe" />
+      <include path="prfl/prfl.dll" />
+      <include path="prfl/Prfl.Core.dll" />
+      <for-each>
+        <authenticode-sign />
+      </for-each>
+    </pe-file-set>
+  </zip-file>
+</artifact-configuration>

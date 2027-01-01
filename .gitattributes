@@ -1,0 +1,5 @@
+*.cmd text eol=crlf
+*.sh text eol=lf
+*.prfl filter=lfs diff=lfs merge=lfs -text
+*.syms.json filter=lfs diff=lfs merge=lfs -text
+tests/fixtures/doom.syms.json filter=lfs diff=lfs merge=lfs -text

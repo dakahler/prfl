@@ -1,0 +1,470 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:Prfl.App"
+        x:Class="Prfl.App.MainWindow" x:DataType="app:MainViewModel"
+        Title="{Binding Title}" Icon="/Assets/icon.ico" Width="1440" Height="900" MinWidth="900" MinHeight="600"
+        Background="{DynamicResource PageBrush}" DragDrop.AllowDrop="True">
+  <Window.Resources>
+    <DataTemplate x:Key="HotSpotTemplate" x:DataType="app:HotSpotRow">
+      <Button Classes="row" Click="OnHotSpot">
+        <Grid ColumnDefinitions="*,90,60,80,80" Background="Transparent" ToolTip.Tip="{Binding Tip}">
+          <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          <Border Grid.Column="1" Width="{Binding BarWidth}" Height="10" CornerRadius="2" Background="{DynamicResource SeriesBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0,0,0" />
+          <TextBlock Grid.Column="2" Classes="right" FontSize="12" Text="{Binding Share}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="3" Classes="right" FontSize="12" Text="{Binding Cpu}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="4" Classes="right" FontSize="12" Text="{Binding Elapsed}" VerticalAlignment="Center" />
+        </Grid>
+      </Button>
+    </DataTemplate>
+    <DataTemplate x:Key="ThreadTemplate" x:DataType="app:HotSpotRow">
+        <Grid ColumnDefinitions="*,90,60,80,80" Background="Transparent" ToolTip.Tip="{Binding Tip}" Margin="8,4">
+          <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          <Border Grid.Column="1" Width="{Binding BarWidth}" Height="10" CornerRadius="2" Background="{DynamicResource SeriesBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0,0,0" />
+          <TextBlock Grid.Column="2" Classes="right" FontSize="12" Text="{Binding Share}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="3" Classes="right" FontSize="12" Text="{Binding Cpu}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="4" Classes="right" FontSize="12" Text="{Binding Elapsed}" VerticalAlignment="Center" />
+        </Grid>
+    </DataTemplate>
+  </Window.Resources>
+  <DockPanel Margin="12">
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
+        <Button Content="View in Firefox Profiler" Command="{Binding ViewTimelineCommand}"
+                ToolTip.Tip="See this recording as a timeline. Opens in your default browser; Firefox isn't required." />
+        <Button Content="Export CSV…" Command="{Binding ExportCommand}" ToolTip.Tip="{Binding ExportTip}" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Content="Record…" Classes="accent" Click="OnRecord" IsEnabled="{Binding !IsRecording}" />
+        <Button Content="Open…" Click="OnOpen" IsEnabled="{Binding !IsBusy}" />
+        <Button Name="RecentButton" Click="OnRecent" AutomationProperties.Name="Recent recordings">
+          <StackPanel Orientation="Horizontal" Spacing="7">
+            <TextBlock Text="Recent" />
+            <Path Data="M0,0 L4,4 L8,0" StrokeThickness="1.2" Stroke="{DynamicResource InkBrush}" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+        <Button Content="Import…" Click="OnImport" IsEnabled="{Binding !IsBusy}"
+                ToolTip.Tip="Open a profile from samply, Linux perf, a Windows trace (.etl) or VTune" />
+        <Button Content="Save as…" Command="{Binding SaveAsCommand}" ToolTip.Tip="Save a copy of this recording, including its function names" />
+        <ComboBox ItemsSource="{Binding Threads}" SelectedItem="{Binding SelectedThread}" MinWidth="140" MaxWidth="360"
+                  IsVisible="{Binding HasProfile}" />
+        <CheckBox Content="Include recursive calls" IsChecked="{Binding IncludeRecursive}" IsVisible="{Binding HasProfile}" />
+      </StackPanel>
+    </DockPanel>
+
+    <DockPanel DockPanel.Dock="Bottom" Margin="2,8,2,0">
+      <ProgressBar DockPanel.Dock="Right" IsIndeterminate="True" Width="120" VerticalAlignment="Center"
+                   IsVisible="{Binding IsBusy}" />
+      <TextBlock Classes="caption" Text="{Binding Status}" IsVisible="{Binding ShowsWorkspace}" />
+    </DockPanel>
+
+    <Border DockPanel.Dock="Top" Classes="card" Padding="12,8" Margin="0,0,0,10"
+            IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="Dismiss" Command="{Binding DismissErrorCommand}" VerticalAlignment="Top" />
+        <SelectableTextBlock Text="{Binding Error}" TextWrapping="Wrap" VerticalAlignment="Center" MaxHeight="120" />
+      </DockPanel>
+    </Border>
+
+    <Grid RowDefinitions="Auto,*">
+    <ContentControl Name="LivePanel" Content="{Binding Live}" Grid.RowSpan="{Binding Live.RowSpan, FallbackValue=1}" Height="{Binding Live.Height, FallbackValue=NaN}"
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsVisible="{Binding Live, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <ContentControl.ContentTemplate>
+        <DataTemplate x:DataType="app:LiveRecording">
+          <Border Classes="card" Padding="16,12" Margin="0,0,0,10">
+            <DockPanel>
+              <DockPanel DockPanel.Dock="Top">
+                <Button Name="StopButton" DockPanel.Dock="Right" Content="Stop recording" Classes="accent" VerticalAlignment="Top"
+                        Command="{Binding $parent[Window].((app:MainViewModel)DataContext).StopCommand}"
+                        IsVisible="{Binding $parent[Window].((app:MainViewModel)DataContext).CanStop}" IsEnabled="{Binding !HasEnded}" />
+                <StackPanel Orientation="Horizontal" Spacing="28">
+                  <StackPanel MinWidth="150" MaxWidth="360">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Ellipse Width="10" Height="10" Fill="{DynamicResource HighlightBrush}" VerticalAlignment="Center" IsVisible="{Binding !HasEnded}" />
+                      <TextBlock Classes="heading" Text="{Binding Name}" TextTrimming="CharacterEllipsis" MaxWidth="330" ToolTip.Tip="{Binding Name}" />
+                    </StackPanel>
+                    <TextBlock Classes="caption" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                  </StackPanel>
+                  <StackPanel MinWidth="80"><TextBlock Classes="caption" Text="Time" /><TextBlock Name="Clock" Classes="live" Text="{Binding Clock}" /></StackPanel>
+                  <StackPanel MinWidth="70"><TextBlock Classes="caption" Text="CPU" /><TextBlock Classes="live" Text="{Binding Cpu}" /></StackPanel>
+                  <StackPanel MinWidth="70"><TextBlock Classes="caption" Text="Average CPU" /><TextBlock Classes="live" Text="{Binding AverageCpu}" /></StackPanel>
+                  <StackPanel MinWidth="100"><TextBlock Classes="caption" Text="Memory" /><TextBlock Classes="live" Text="{Binding Memory}" /></StackPanel>
+                  <StackPanel MinWidth="50"><TextBlock Classes="caption" Text="Threads" /><TextBlock Classes="live" Text="{Binding Threads}" /></StackPanel>
+                </StackPanel>
+              </DockPanel>
+              <ProgressBar DockPanel.Dock="Bottom" IsIndeterminate="{Binding HasEnded}" Opacity="{Binding HasEnded, Converter={x:Static app:MainWindow.VisibleOpacity}}" />
+              <TextBlock DockPanel.Dock="Top" Classes="caption" Text="CPU use over the last minute. 100% is one core fully busy." Margin="0,10,0,0" />
+              <Panel>
+                <app:CpuChart Points="{Binding Points}" />
+                <TextBlock Classes="muted" Text="{Binding Note}" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Panel>
+            </DockPanel>
+          </Border>
+        </DataTemplate>
+      </ContentControl.ContentTemplate>
+    </ContentControl>
+    <Grid Name="Workspace" Grid.Row="1" ColumnDefinitions="9*,8,11*" IsVisible="{Binding ShowsWorkspace}">
+      <Grid Name="LeftPane" RowDefinitions="3*,8,2*">
+        <Border Classes="card" Padding="1">
+          <DockPanel>
+            <TextBox DockPanel.Dock="Top" Margin="8" PlaceholderText="Search functions or modules" Text="{Binding Search}" VerticalContentAlignment="Center" />
+            <DataGrid Name="FunctionGrid" ItemsSource="{Binding Functions}" SelectedItem="{Binding GridSelection}" IsReadOnly="True" Tapped="OnRowTapped" DoubleTapped="OnRowTapped"
+                      SelectionMode="Single" CanUserResizeColumns="True" GridLinesVisibility="None">
+              <DataGrid.Styles>
+                <Style Selector="DataGridCell.name" x:DataType="app:FunctionRow"><Setter Property="ToolTip.Tip" Value="{Binding Name}" /></Style>
+                <Style Selector="DataGridCell.module" x:DataType="app:FunctionRow"><Setter Property="ToolTip.Tip" Value="{Binding Module}" /></Style>
+                <Style Selector="DataGridCell.name TextBlock, DataGridCell.module TextBlock"><Setter Property="TextTrimming" Value="CharacterEllipsis" /></Style>
+              </DataGrid.Styles>
+              <DataGrid.Columns>
+                <DataGridTextColumn Header="Function" Binding="{Binding Name}" CellStyleClasses="name" Width="*" MinWidth="200" />
+                <DataGridTextColumn Header="Calls" Binding="{Binding Calls}" CellStyleClasses="number" />
+                <DataGridTextColumn Header="Total" Binding="{Binding Total}" SortMemberPath="TotalMs" CellStyleClasses="number" />
+                <DataGridTextColumn Header="Average" Binding="{Binding Average}" SortMemberPath="AverageMs" CellStyleClasses="number" />
+                <DataGridTextColumn Header="Max" Binding="{Binding Max}" SortMemberPath="MaxMs" CellStyleClasses="number" />
+                <DataGridTextColumn Header="Module" Binding="{Binding Module}" CellStyleClasses="module" Width="110" />
+              </DataGrid.Columns>
+            </DataGrid>
+          </DockPanel>
+        </Border>
+
+        <GridSplitter Grid.Row="1" ResizeDirection="Rows" Background="Transparent" />
+
+        <Border Grid.Row="2" Classes="card" Padding="1">
+          <DockPanel>
+            <DockPanel DockPanel.Dock="Top" Margin="11,6,8,6" MinHeight="26">
+              <Button DockPanel.Dock="Right" Content="Show all calls" Command="{Binding ShowAllStacksCommand}"
+                      IsVisible="{Binding SelectedCall, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              <TextBlock Classes="heading" Text="Call stack" VerticalAlignment="Center"
+                         ToolTip.Tip="The selected function is highlighted. Above it are its callers, and below it are the functions it called. Double-click a function to select it." />
+              <TextBlock Classes="caption" Text="{Binding StackNote}" VerticalAlignment="Center" Margin="10,0" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <Panel>
+              <TextBlock Classes="muted" Text="Select a function to see what called it and what it called." TextWrapping="Wrap" Margin="12"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasFunction}" />
+              <DataGrid Name="StackGrid" ItemsSource="{Binding StackRows}" SelectedItem="{Binding SelectedStackRow}" IsReadOnly="True"
+                        SelectionMode="Single" CanUserResizeColumns="True" CanUserSortColumns="False" GridLinesVisibility="None"
+                        IsVisible="{Binding HasFunction}" DoubleTapped="OnStackDoubleTapped">
+                <DataGrid.Columns>
+                  <DataGridTemplateColumn Header="Function" Width="*" MinWidth="200">
+                    <DataGridTemplateColumn.CellTemplate>
+                      <DataTemplate x:DataType="app:StackRow">
+                        <DockPanel Margin="{Binding Indent}" Background="Transparent" ToolTip.Tip="{Binding Tip}">
+                          <Panel DockPanel.Dock="Left" Width="20">
+                            <Button Classes="expander" Classes.open="{Binding IsExpanded}" IsVisible="{Binding HasChildren}"
+                                    Click="OnToggleStackRow" AutomationProperties.Name="Show or hide the functions it called">
+                              <Path Data="M0,0 L4,4 L0,8" StrokeThickness="1.5" Stroke="{DynamicResource InkBrush}" />
+                            </Button>
+                          </Panel>
+                          <TextBlock Text="{Binding Name}" Classes.target="{Binding IsTarget}" Classes.caption="{Binding IsLabel}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+                      </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTextColumn Header="Time" Binding="{Binding Total}" CellStyleClasses="number" Width="80" />
+                  <DataGridTextColumn Header="Share" Binding="{Binding Share}" CellStyleClasses="number" Width="80" />
+                  <DataGridTextColumn Header="Self" Binding="{Binding Self}" CellStyleClasses="number" Width="80" />
+                </DataGrid.Columns>
+              </DataGrid>
+            </Panel>
+          </DockPanel>
+        </Border>
+      </Grid>
+
+      <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="Transparent" />
+
+      <Border Name="StartPage" Grid.Column="2" Classes="card" IsVisible="{Binding !HasProfile}">
+        <Border.Styles>
+          <Style Selector="Button.row"><Setter Property="Padding" Value="8,7" /></Style>
+          <Style Selector="Button.row StackPanel"><Setter Property="Spacing" Value="3" /></Style>
+          <Style Selector="TextBlock.link"><Setter Property="Foreground" Value="{DynamicResource SeriesBrush}" /></Style>
+        </Border.Styles>
+        <ScrollViewer>
+          <StackPanel Margin="16,16,16,20" Spacing="20" MaxWidth="720">
+            <StackPanel Spacing="4">
+              <DockPanel Margin="8,0">
+                <HyperlinkButton DockPanel.Dock="Right" Content="Show recordings folder" Click="OnShowFolder" Padding="0" FontSize="12" VerticalAlignment="Center" />
+                <TextBlock Text="Recent recordings" FontSize="16" FontWeight="SemiBold" />
+              </DockPanel>
+              <TextBlock Classes="muted" Text="Recordings you make or open will be listed here." Margin="8,4" TextWrapping="Wrap" IsVisible="{Binding HasNoRecentRows}" />
+              <ItemsControl Name="RecentList" ItemsSource="{Binding RecentRows}" IsEnabled="{Binding !IsBusy}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="app:RecentRow">
+                    <Button Classes="row" Click="OnRecentRow" ToolTip.Tip="{Binding Path}">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel>
+                          <TextBlock Classes="link" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Classes="caption" Text="{Binding Folder}" TextTrimming="PathSegmentEllipsis" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="1" Classes="caption" Text="{Binding When}" VerticalAlignment="Center" Margin="16,0,0,0" />
+                      </Grid>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <StackPanel Spacing="4">
+              <TextBlock Text="Start something new" FontSize="16" FontWeight="SemiBold" Margin="8,0" />
+              <StackPanel Margin="8,4" IsVisible="{Binding NeedsSamply}">
+                <TextBlock Text="Recording needs samply, which isn’t installed." TextWrapping="Wrap" />
+                <HyperlinkButton Content="Download samply 0.13.1" NavigateUri="https://github.com/mstange/samply/releases/tag/samply-v0.13.1" Padding="0" />
+              </StackPanel>
+              <StackPanel>
+                <Button Classes="row" Click="OnRecordProgram" IsEnabled="{Binding !IsRecording}">
+                  <StackPanel>
+                    <TextBlock Classes="link" Text="Record a program…" />
+                    <TextBlock Classes="caption" Text="Start a program and record it until it ends or you stop." TextWrapping="Wrap" />
+                  </StackPanel>
+                </Button>
+                <Button Classes="row" Click="OnAttach" IsEnabled="{Binding !IsRecording}">
+                  <StackPanel>
+                    <TextBlock Classes="link" Text="Attach to a running program…" />
+                    <TextBlock Classes="caption" Text="Record a program that’s already open." TextWrapping="Wrap" />
+                  </StackPanel>
+                </Button>
+                <Button Classes="row" Click="OnImport" IsEnabled="{Binding !IsBusy}">
+                  <StackPanel>
+                    <TextBlock Classes="link" Text="Import a profile…" />
+                    <TextBlock Classes="caption" Text="From samply, Linux perf, a Windows trace (.etl) or VTune. You can also drop a file anywhere in this window." TextWrapping="Wrap" />
+                  </StackPanel>
+                </Button>
+              </StackPanel>
+            </StackPanel>
+
+            <StackPanel Spacing="6" Margin="8,0">
+              <TextBlock Text="Before you record" FontSize="16" FontWeight="SemiBold" />
+              <TextBlock Classes="muted" TextWrapping="Wrap" LineHeight="20" Text="Build your program with debug information, so that you see function names and lines instead of addresses: /Zi with Visual C++, or -g with other compilers." />
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+
+      <Grid Name="RightPane" Grid.Column="2" RowDefinitions="Auto,5*,8,2*" IsVisible="{Binding HasProfile}">
+        <TabStrip Name="ViewTabs" SelectedIndex="{Binding ViewIndex}" Margin="0,0,0,8">
+          <TabStripItem Content="Summary" />
+          <TabStripItem Content="Timeline" />
+          <TabStripItem Content="Histogram" />
+          <TabStripItem Content="Code" />
+        </TabStrip>
+
+        <Panel Grid.Row="1">
+          <Panel IsVisible="{Binding ShowsHistogram}">
+              <TextBlock Classes="muted" Text="Select a function to see how long each call took." TextWrapping="Wrap" Margin="24"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding ShowsSelectHint}" />
+              <TextBlock Name="HiddenMessage" Classes="muted" TextWrapping="Wrap" TextAlignment="Center" Margin="24"
+                         HorizontalAlignment="Center" VerticalAlignment="Center"
+                         IsVisible="{Binding HiddenFunction, Converter={x:Static ObjectConverters.IsNotNull}}"><Run Text="{Binding HiddenFunction}" /><Run Text=" has no calls in this thread. Select another function, or " /><InlineUIContainer BaselineAlignment="Center"><HyperlinkButton Content="switch back" Command="{Binding SwitchBackCommand}" Padding="0" BorderThickness="0" Margin="0,3,0,0" /></InlineUIContainer><Run Text=" to see it again." /></TextBlock>
+
+              <Grid Name="HistogramPane" RowDefinitions="Auto,3*,8,2*" IsVisible="{Binding HasFunction}">
+                <StackPanel Spacing="8" Margin="4,0,0,10">
+                  <SelectableTextBlock Text="{Binding SelectedFunction.Name}" ToolTip.Tip="{Binding SelectedFunction.Name}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                  <ItemsControl>
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.Styles>
+                      <Style Selector="StackPanel.stat"><Setter Property="Margin" Value="0,0,24,0" /></Style>
+                      <Style Selector="StackPanel.stat > TextBlock:nth-child(2)"><Setter Property="FontSize" Value="15" /></Style>
+                    </ItemsControl.Styles>
+                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="Calls seen" /><TextBlock Text="{Binding StatCount}" /></StackPanel>
+                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="Median" /><TextBlock Text="{Binding StatMedian}" /></StackPanel>
+                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="Average" /><TextBlock Text="{Binding StatMean}" /></StackPanel>
+                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="90th percentile" /><TextBlock Text="{Binding StatP90}" /></StackPanel>
+                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="99th percentile" /><TextBlock Text="{Binding StatP99}" /></StackPanel>
+                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="Min" /><TextBlock Text="{Binding StatMin}" /></StackPanel>
+                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="Max" /><TextBlock Text="{Binding StatMax}" /></StackPanel>
+                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="Std. deviation" /><TextBlock Text="{Binding StatStdDev}" /></StackPanel>
+                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="Total" /><TextBlock Text="{Binding StatTotal}" /></StackPanel>
+                  </ItemsControl>
+                  <TextBlock Classes="caption" Text="{Binding Hint}" TextWrapping="Wrap"
+                             IsVisible="{Binding Hint, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                </StackPanel>
+
+                <Border Grid.Row="1" Classes="card" Padding="12,8,4,4">
+                  <DockPanel>
+                    <!-- High enough for a button in Windows' font, so that the chart doesn't move when buttons appear. -->
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,8,0" MinHeight="30">
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="10">
+                        <TextBlock Classes="caption" Text="{Binding RangeText}" VerticalAlignment="Center" />
+                        <Button Content="Zoom to selection" Command="{Binding ZoomToRangeCommand}"
+                                IsVisible="{Binding Range, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        <Button Content="Clear selection" Command="{Binding ClearRangeCommand}"
+                                IsVisible="{Binding Range, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        <Button Name="FitButton" Content="{Binding HeightText}" Command="{Binding FitHeightCommand}" MinWidth="88" HorizontalContentAlignment="Center"
+                                ToolTip.Tip="Makes the bars in view as tall as possible. Click again to go back."
+                                IsVisible="{Binding Zoom, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        <Button Content="Reset zoom" Command="{Binding ResetZoomCommand}"
+                                IsVisible="{Binding Zoom, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        <StackPanel Orientation="Horizontal" Spacing="6"
+                                    ToolTip.Tip="Logarithmic spreads out short calls when a few calls are much longer than the rest.">
+                          <TextBlock Name="ScaleLabel" Text="Scale" VerticalAlignment="Center" />
+                          <ComboBox Name="ScaleBox" SelectedIndex="{Binding ScaleIndex}" AutomationProperties.LabeledBy="{Binding #ScaleLabel}">
+                            <ComboBoxItem Content="Linear" />
+                            <ComboBoxItem Content="Logarithmic" />
+                          </ComboBox>
+                        </StackPanel>
+                      </StackPanel>
+                      <TextBlock Classes="heading" Text="Number of calls by duration" VerticalAlignment="Center"
+                                 ToolTip.Tip="Click a bar to show only its calls, or drag across several. Scroll to zoom in until each call has its own block, then click a block to select that call. Scroll sideways to move." />
+                    </DockPanel>
+                    <TextBlock DockPanel.Dock="Bottom" Classes="caption" Text="{Binding ZoomNote}" Margin="0,2,8,4" TextWrapping="Wrap"
+                               IsVisible="{Binding ZoomNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    <app:HistogramChart Histogram="{Binding Histogram}" Calls="{Binding AllCalls}" Selection="{Binding Range}"
+                                        View="{Binding Zoom}" Selected="{Binding SelectedCall}" HeightShare="{Binding HeightShare}" />
+                  </DockPanel>
+                </Border>
+
+                <GridSplitter Grid.Row="2" ResizeDirection="Rows" Background="Transparent" />
+
+                <Border Grid.Row="3" Classes="card" Padding="12,8,4,4">
+                  <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Classes="heading" Text="Call duration over time" />
+                    <app:CallsChart Calls="{Binding Calls}" Selected="{Binding SelectedCall}" />
+                  </DockPanel>
+                </Border>
+              </Grid>
+          </Panel>
+
+          <Border Classes="card" Padding="12,8" IsVisible="{Binding ShowsTimeline}">
+            <DockPanel>
+              <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6" Height="26">
+                <Button DockPanel.Dock="Right" Content="Reset zoom" Command="{Binding ResetTimelineCommand}"
+                        IsVisible="{Binding TimelineView, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <TextBlock Classes="heading" Text="Calls over time" VerticalAlignment="Center"
+                           ToolTip.Tip="Each block is a call, with its caller above it. Scroll to zoom and drag to move. Hold Alt and scroll to move up or down. Click a thread's name to hide its calls." />
+                <StackPanel Orientation="Horizontal" Margin="8,0">
+                  <Border Classes="swatch" Background="{DynamicResource OwnCodeBrush}" /><TextBlock Classes="caption" Text="Your program" VerticalAlignment="Center" />
+                  <Border Classes="swatch" Background="{DynamicResource OtherCodeBrush}" /><TextBlock Classes="caption" Text="Libraries" VerticalAlignment="Center" />
+                  <Border Classes="swatch" Background="{DynamicResource SeriesBrush}" /><TextBlock Classes="caption" Text="Selected function" VerticalAlignment="Center" />
+                  <Border Classes="swatch" Background="{DynamicResource HighlightBrush}" /><TextBlock Classes="caption" Text="Selected call" VerticalAlignment="Center" />
+                </StackPanel>
+              </DockPanel>
+              <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8" Height="26">
+                <CheckBox Name="LoopBox" Content="Mark main loop" IsChecked="{Binding ShowsLoop}" MinHeight="0"
+                          ToolTip.Tip="Draws a dotted line at the start of each turn of the program's main loop, as far as prfl can tell." />
+                <Button Name="LoopButton" Click="OnLoop" IsVisible="{Binding ShowsLoop}" ToolTip.Tip="Choose the function that starts each turn of the loop.">
+                  <StackPanel Orientation="Horizontal" Spacing="7">
+                    <TextBlock Text="{Binding LoopText}" MaxWidth="220" TextTrimming="CharacterEllipsis" />
+                    <Path Data="M0,0 L4,4 L8,0" StrokeThickness="1.2" Stroke="{DynamicResource InkBrush}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+                <TextBlock Classes="caption" Text="{Binding LoopNote}" VerticalAlignment="Center" IsVisible="{Binding ShowsLoop}" />
+                <TextBlock Classes="caption" Text="Zoom in to see the lines." IsVisible="{Binding #Timeline.HidesLoop}" VerticalAlignment="Center" />
+              </StackPanel>
+              <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0" Height="26">
+                <Button Name="ShowHistogramButton" DockPanel.Dock="Right" Classes="accent" Content="Show histogram" Command="{Binding ShowHistogramCommand}" IsVisible="{Binding HasFunction}" />
+                <TextBlock Text="{Binding TimelineNote}" ToolTip.Tip="{Binding TimelineNote}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
+              </DockPanel>
+              <ScrollBar DockPanel.Dock="Right" Orientation="Vertical" Maximum="{Binding #Timeline.MaxOffset}" ViewportSize="{Binding #Timeline.Viewport}"
+                         Value="{Binding #Timeline.Offset, Mode=TwoWay}" SmallChange="18" LargeChange="180" AllowAutoHide="False"
+                         IsVisible="{Binding #Timeline.MaxOffset}" />
+              <app:TimelineChart Name="Timeline" Profile="{Binding Profile}" ThreadId="{Binding ShownThreadId}" SelectedFunctionId="{Binding SelectedFunctionId}"
+                                 Selected="{Binding SelectedCall}" View="{Binding TimelineView}" Loop="{Binding MarkedLoop}" />
+            </DockPanel>
+          </Border>
+
+          <Border Classes="card" Padding="12,8" IsVisible="{Binding ShowsCode}">
+            <DockPanel>
+              <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6" MinHeight="26">
+                <ComboBox Name="CodeTimeBox" DockPanel.Dock="Right" SelectedIndex="{Binding CodeTimeIndex}" IsVisible="{Binding HasCodeCpuTimes}"
+                          AutomationProperties.Name="Time to show" ToolTip.Tip="CPU time leaves out waiting. Elapsed time includes it.">
+                  <ComboBoxItem Content="CPU time" />
+                  <ComboBoxItem Content="Elapsed time" />
+                </ComboBox>
+                <TextBlock DockPanel.Dock="Right" Classes="caption" Text="{Binding CodeNote}" VerticalAlignment="Center" Margin="10,0" />
+                <TextBlock Classes="heading" Text="{Binding CodeTitle}" ToolTip.Tip="{Binding CodeTitle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+              </DockPanel>
+              <TextBlock DockPanel.Dock="Top" Text="{Binding CodeWarning}" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,6" Foreground="{DynamicResource HighlightBrush}"
+                         IsVisible="{Binding CodeWarning, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0" Height="26" IsVisible="{Binding ShowsSource}">
+                <ComboBox Name="EditorBox" DockPanel.Dock="Right" ItemsSource="{Binding Editors}" SelectedItem="{Binding Editor}" AutomationProperties.Name="Editor" />
+                <TextBlock Classes="caption" Text="Double-click a line to open it in" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0" />
+              </DockPanel>
+              <Panel>
+                <StackPanel Spacing="12" Margin="24" MaxWidth="560" VerticalAlignment="Center" IsVisible="{Binding !ShowsSource}">
+                  <SelectableTextBlock Name="CodeMessage" Foreground="{DynamicResource MutedInkBrush}" Text="{Binding CodeMessage}" TextWrapping="Wrap" TextAlignment="Center" />
+                  <Button Name="FindSourceButton" Content="Find file…" Command="{Binding FindSourceCommand}" IsVisible="{Binding CanFindSource}" HorizontalAlignment="Center" />
+                  <Button Name="RefreshLinesButton" Content="Look up lines again" Command="{Binding RefreshLinesCommand}" IsVisible="{Binding CanRefreshLines}" IsEnabled="{Binding !IsBusy}" HorizontalAlignment="Center" />
+                </StackPanel>
+                <DockPanel IsVisible="{Binding ShowsSource}">
+                  <Grid DockPanel.Dock="Top" ColumnDefinitions="52,52,*" Margin="0,0,0,2">
+                    <TextBlock Classes="caption right" Text="Self" ToolTip.Tip="Time spent on the line itself" />
+                    <TextBlock Grid.Column="1" Classes="caption right" Text="Total" ToolTip.Tip="Also includes the functions that the line called" />
+                  </Grid>
+                  <app:SourceView x:Name="SourceCode" Code="{Binding Code}" Shares="{Binding CodeShares}" Background="Transparent" Foreground="{DynamicResource InkBrush}"
+                                  LineNumbersForeground="{DynamicResource MutedInkBrush}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" />
+                </DockPanel>
+              </Panel>
+            </DockPanel>
+          </Border>
+
+          <Border Classes="card" Padding="12,10,4,10" IsVisible="{Binding ShowsSummary}">
+            <ScrollViewer>
+              <StackPanel Name="Summary" Spacing="18" Margin="0,0,14,0">
+                <ItemsControl ItemsSource="{Binding SummaryFacts}">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="app:SummaryFact">
+                      <StackPanel Margin="0,0,28,8">
+                        <TextBlock Classes="caption" Text="{Binding Label}" />
+                        <SelectableTextBlock Text="{Binding Value}" TextTrimming="CharacterEllipsis" MaxWidth="420" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Classes="caption" Text="This recording has no CPU times, so the lists below use elapsed time, which includes waiting." TextWrapping="Wrap"
+                           IsVisible="{Binding LacksCpuTimes}" />
+                <StackPanel Spacing="2" IsVisible="{Binding OwnHotSpots.Count}">
+                  <TextBlock Classes="heading" Text="Hot spots in your program" />
+                  <TextBlock Classes="caption" Text="Each function with the library code it called. Click one to see its histogram." TextWrapping="Wrap" Margin="0,0,0,4" />
+                  <Grid ColumnDefinitions="*,90,60,80,80" Margin="8,0">
+                    <TextBlock Classes="caption" Text="Function" />
+                    <TextBlock Grid.Column="2" Classes="caption right" Text="Share" />
+                    <TextBlock Grid.Column="3" Classes="caption right" Text="CPU time" />
+                    <TextBlock Grid.Column="4" Classes="caption right" Text="Elapsed" />
+                  </Grid>
+                  <ItemsControl ItemsSource="{Binding OwnHotSpots}" ItemTemplate="{StaticResource HotSpotTemplate}" />
+                </StackPanel>
+                <StackPanel Spacing="2" IsVisible="{Binding HotSpots.Count}">
+                  <TextBlock Classes="heading" Text="Hot spots in all code" />
+                  <TextBlock Classes="caption" Text="Time in each function itself, without the functions it called." TextWrapping="Wrap" Margin="0,0,0,4" />
+                  <Grid ColumnDefinitions="*,90,60,80,80" Margin="8,0">
+                    <TextBlock Classes="caption" Text="Function" />
+                    <TextBlock Grid.Column="2" Classes="caption right" Text="Share" />
+                    <TextBlock Grid.Column="3" Classes="caption right" Text="CPU time" />
+                    <TextBlock Grid.Column="4" Classes="caption right" Text="Elapsed" />
+                  </Grid>
+                  <ItemsControl ItemsSource="{Binding HotSpots}" ItemTemplate="{StaticResource HotSpotTemplate}" />
+                </StackPanel>
+                <StackPanel Spacing="2" IsVisible="{Binding BusyThreads.Count}">
+                  <TextBlock Classes="heading" Text="Busiest threads" />
+                  <TextBlock Classes="caption" Text="Elapsed time includes waiting." TextWrapping="Wrap" Margin="0,0,0,4" />
+                  <Grid ColumnDefinitions="*,90,60,80,80" Margin="8,0">
+                    <TextBlock Classes="caption" Text="Thread" />
+                    <TextBlock Grid.Column="2" Classes="caption right" Text="Share" />
+                    <TextBlock Grid.Column="3" Classes="caption right" Text="CPU time" />
+                    <TextBlock Grid.Column="4" Classes="caption right" Text="Elapsed" />
+                  </Grid>
+                  <ItemsControl ItemsSource="{Binding BusyThreads}" ItemTemplate="{StaticResource ThreadTemplate}" />
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+        </Panel>
+
+        <GridSplitter Grid.Row="2" ResizeDirection="Rows" Background="Transparent" />
+
+        <Border Grid.Row="3" Classes="card" Padding="1">
+          <DataGrid Name="CallGrid" ItemsSource="{Binding Calls}" SelectedItem="{Binding SelectedCall}" IsReadOnly="True" DoubleTapped="OnRowTapped"
+                    SelectionMode="Single" CanUserResizeColumns="True" GridLinesVisibility="None">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Start" Binding="{Binding Start}" SortMemberPath="StartMs" CellStyleClasses="number" MinWidth="100" />
+              <DataGridTextColumn Header="Duration" Binding="{Binding Duration}" SortMemberPath="DurationMs" CellStyleClasses="number" />
+              <DataGridTextColumn Header="CPU time" Binding="{Binding Cpu}" SortMemberPath="CpuMs" CellStyleClasses="number" />
+              <DataGridTextColumn Header="Samples" Binding="{Binding Samples}" CellStyleClasses="number" />
+              <DataGridTextColumn Header="Thread" Binding="{Binding Thread}" Width="*" />
+              <DataGridTextColumn Header="Note" Binding="{Binding Note}" Width="150" />
+            </DataGrid.Columns>
+          </DataGrid>
+        </Border>
+      </Grid>
+    </Grid>
+    </Grid>
+  </DockPanel>
+</Window>
