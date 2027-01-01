@@ -86,6 +86,14 @@ An imported recording has no operating system name, so the Summary tab leaves ou
 
 Running the app always uses the real data folder on macOS, even with another `HOME`.
 
+## Time ranges and comparing
+
+- `MainViewModel.Includes` is the one filter for the list, the histogram and the calls. With a time range, calls that ran partly in it keep their real durations, and only sums are cut to the range (`TimeInRange`, and the `range` of `CallTree`, `LineTimes` and `ProfileSummary`). Don't cut the durations themselves: the histogram would show calls that never happened.
+- `ProfileComparison` matches functions and threads by name. Both histograms use the same bins, no narrower than the longer of the two sampling intervals, and percentages for heights. Single calls aren't drawn as blocks then, because a percentage isn't a number of blocks.
+- The list's **Change** and **Difference** columns take the place of **Max** and **Module** (`ShowComparedColumns`). Saved views have the positions of columns, so add new ones at the end.
+- The Summary tab's list of changes ranks by difference times number of calls, and leaves out functions with fewer than 5 calls in either recording. It and the shares cover all threads, like the rest of that tab.
+- To see two real recordings compared, run `Real_recordings_can_be_compared` with `PRFL_COMPARE=new.prfl:old.prfl` and `PRFL_SCREENSHOTS`.
+
 ## Importing
 
 `ProfileLoader.ImportAsync` looks at the content, not the extension, except for `.etl`. samply converts `perf.data` and `.etl`; `PerfScript` converts the text from `perf script` to samply's format. samply 0.13.1 only reads `.etl` on Windows.

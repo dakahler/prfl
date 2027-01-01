@@ -6,16 +6,18 @@ using Prfl.Core;
 
 namespace Prfl.App;
 
-/// <summary>A range of call durations. The end is exclusive, except in the histogram's last bin.</summary>
+/// <summary>A range of call durations, or of time. The end is exclusive, except in the histogram's last bin.</summary>
 public sealed record DurationRange(double FromMs, double ToMs)
 {
     public bool Contains(double ms) => ms >= FromMs && ms < ToMs;
+    public TimeRange ToTime() => new(FromMs, ToMs);
 }
 
 /// <summary>
-/// Shows how many calls took how long. Scroll or pinch to zoom. Click a bar or drag across several to select a
-/// range of durations. When there is room, each bar is drawn as one block per call, and clicking a block selects
-/// that call.
+/// Shows how many calls took how long. Scroll or pinch to zoom, and drag to move when zoomed in. Click a bar,
+/// or drag along the axis, to select a range of durations. When everything is in view, dragging across the bars does
+/// that too. When there is room, each bar is drawn as one block per call, and clicking a block selects
+/// that call. When comparing with another recording, an outline shows the bars of that one.
 /// </summary>
 public sealed class HistogramChart : ChartBase
 {
@@ -37,7 +39,7 @@ public sealed class HistogramChart : ChartBase
     /// <summary>Turns off the transition between bars. Meant for tests, which look at the result right away.</summary>
     public static bool IsAnimated { get; set; } = true;
 
-    private sealed record Bar(double From, double To, double Count);
+    private sealed record Bar(double From, double To, double Height, double Baseline);
 
     // What's drawn while the bars move to their new heights, or null if they're there.
     private Bar[]? _moving;
@@ -48,6 +50,8 @@ public sealed class HistogramChart : ChartBase
         AvaloniaProperty.Register<HistogramChart, double>(nameof(HeightShare), 1);
 
     private double? _dragStart;
+    /// <summary>What was shown when a drag that moves the view started. Null while selecting.</summary>
+    private Histogram? _moveFrom;
     private bool _dragged;
     private List<CallRow>?[]? _callsByBin;
 
@@ -87,6 +91,7 @@ public sealed class HistogramChart : ChartBase
     {
         // Only zooming keeps the full range. Anything else is a different chart.
         if (!IsAnimated || old is null || now is null || old.IsLog != now.IsLog || old.FullFrom != now.FullFrom || old.FullTo != now.FullTo
+            || old.BaselineCounts is null != now.BaselineCounts is null
             || TopLevel.GetTopLevel(this) is null)
         {
             _moving = null;
@@ -97,13 +102,13 @@ public sealed class HistogramChart : ChartBase
         // When bars merge, keep the narrow ones until they're equally high. When they split, start from the wide ones.
         var merges = before.Length > 1 && before[^1].To - before[^1].From < (now.Edges[^1] - now.Edges[^2]) * 0.99;
         IEnumerable<Bar> bars = merges ? before.Concat(Bars(now).Where(b => b.To <= before[0].From || b.From >= before[^1].To)).OrderBy(b => b.From) : Bars(now);
-        _moving = [.. bars.Select(b => b with { Count = CountAt(before, (b.From + b.To) / 2) ?? b.Count })];
+        _moving = [.. bars.Select(b => b with { Height = BarAt(before, (b.From + b.To) / 2)?.Height ?? b.Height, Baseline = BarAt(before, (b.From + b.To) / 2)?.Baseline ?? b.Baseline })];
         RequestFrame();
     }
 
-    private static Bar[] Bars(Histogram h) => [.. h.Counts.Select((count, i) => new Bar(h.Edges[i], h.Edges[i + 1], count))];
+    private static Bar[] Bars(Histogram h) => [.. h.Counts.Select((_, i) => new Bar(h.Edges[i], h.Edges[i + 1], h.HeightOf(i), h.BaselineHeightOf(i)))];
 
-    private static double? CountAt(Bar[] bars, double value)
+    private static Bar? BarAt(Bar[] bars, double value)
     {
         int low = 0, high = bars.Length - 1;
         while (low <= high)
@@ -111,7 +116,7 @@ public sealed class HistogramChart : ChartBase
             var middle = (low + high) / 2;
             if (value < bars[middle].From) high = middle - 1;
             else if (value >= bars[middle].To) low = middle + 1;
-            else return bars[middle].Count;
+            else return bars[middle];
         }
         return null;
     }
@@ -139,12 +144,13 @@ public sealed class HistogramChart : ChartBase
             return from + (to - from) * share;
         }
         _movingYMax = Ease(_movingYMax, TargetYMax(h));
-        _moving = [.. _moving.Select(b => b with { Count = Ease(b.Count, h.BinOf((b.From + b.To) / 2) is { } bin ? h.Counts[bin] : b.Count) })];
+        _moving = [.. _moving.Select(b => h.BinOf((b.From + b.To) / 2) is { } bin
+            ? b with { Height = Ease(b.Height, h.HeightOf(bin)), Baseline = Ease(b.Baseline, h.BaselineHeightOf(bin)) } : b)];
         if (!isClose) { RequestFrame(); return; }
         (_moving, _lastFrame) = (null, null);
     }
 
-    private static double YMaxOf(Histogram h, double share) => Math.Max(1, h.TallestBin * share) * 1.05;
+    private static double YMaxOf(Histogram h, double share) => Math.Max(h.BaselineCounts is null ? 1 : 0.01, h.TallestHeight * share) * 1.05;
     private double TargetYMax(Histogram h) => YMaxOf(h, HeightShare);
     private double YMax => _moving is null ? TargetYMax(Histogram!) : _movingYMax;
     private double BlockHeight => Plot.Height / YMax;
@@ -157,7 +163,7 @@ public sealed class HistogramChart : ChartBase
     /// Space between the blocks in a bar, or 0 if they're too narrow to draw apart. It opens up gradually, so that
     /// zooming doesn't suddenly change a bar into blocks.
     /// </summary>
-    private double BlockGap(double barWidth) => Columns == 1 ? 1 : Math.Clamp((barWidth / Columns - 4) / 4, 0, 1);
+    private double BlockGap(double barWidth) => Histogram!.BaselineCounts is not null ? 0 : Columns == 1 ? 1 : Math.Clamp((barWidth / Columns - 4) / 4, 0, 1);
 
     private int Rows(int calls) => Math.Max(1, (int)Math.Round((double)calls / Columns));
 
@@ -198,7 +204,7 @@ public sealed class HistogramChart : ChartBase
     /// <summary>The single call under the pointer, if calls are drawn separately there.</summary>
     private CallRow? CallAt(Point p)
     {
-        if (Histogram is not { } h || !Plot.Contains(p) || BinAt(p.X) is not { } bin || CallsByBin()[bin] is not { } calls) return null;
+        if (Histogram is not { } h || !Plot.Contains(p) || BinAt(p.X) is not { } bin || h.BaselineCounts is not null || CallsByBin()[bin] is not { } calls) return null;
         if (calls.Count == 1 && h.Counts[bin] == 1) return calls[0];
         var bar = BarX(h, bin);
         if (BlockGap(bar.Width) <= 0) return null;
@@ -251,16 +257,25 @@ public sealed class HistogramChart : ChartBase
         }
         _dragStart = x;
         _dragged = false;
+        _moveFrom = h.IsZoomed && !IsOnAxis(e.GetPosition(this)) ? h : null;
         e.Pointer.Capture(this);
     }
+
+    private bool IsOnAxis(Point p) => p.Y > Plot.Bottom;
+
+    /// <summary>Whether the selection has any calls in view, in either recording. Without any, all other views would be empty.</summary>
+    private bool SelectionHasCalls() => Histogram is { } h && Selection is { } range && Enumerable.Range(0, h.Counts.Length).Any(i =>
+        (h.Counts[i] > 0 || h.BaselineCounts?[i] > 0) && range.Contains((h.Edges[i] + h.Edges[i + 1]) / 2));
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        if (_dragStart is null) Cursor = Histogram is not null && IsOnAxis(e.GetPosition(this)) ? RangeCursor : null;
         var x = e.GetPosition(this).X;
         if (_dragStart is not { } start || (!_dragged && Math.Abs(x - start) <= 3)) return;
         _dragged = true;
-        Select(start, x);
+        if (_moveFrom is not { } from) Select(start, x);
+        else if (Plot.Width > 0 && from.Zoom(1, 0, (start - x) / Plot.Width) is { } view) View = new DurationRange(view.From, view.To);
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -275,7 +290,7 @@ public sealed class HistogramChart : ChartBase
                 if (Selection?.Contains(call.DurationMs) == false) Selection = null;
                 Selected = call;
             }
-            else if (Plot.Contains(position) && BinAt(position.X) is { } bin && Histogram!.Counts[bin] > 0)
+            else if (Plot.Contains(position) && BinAt(position.X) is { } bin && (Histogram!.Counts[bin] > 0 || Histogram.BaselineCounts?[bin] > 0))
             {
                 // Clicking the same bar again clears the selection.
                 var range = RangeOf(bin, bin);
@@ -283,6 +298,7 @@ public sealed class HistogramChart : ChartBase
             }
             else Selection = null;
         }
+        else if (_dragStart is not null && _moveFrom is null && !SelectionHasCalls()) Selection = null;
         _dragStart = null;
         e.Pointer.Capture(null);
     }
@@ -315,9 +331,10 @@ public sealed class HistogramChart : ChartBase
         var plot = Plot;
         if (Histogram is not { } h || plot.Width <= 0 || plot.Height <= 0) return;
 
-        DrawYAxis(context, YMax, v => v.ToString("N0"), minStep: 1);
+        if (h.BaselineCounts is null) DrawYAxis(context, YMax, v => v.ToString("N0"), minStep: 1);
+        else DrawYAxis(context, YMax, v => $"{v:0.##}%");
         DrawXAxis(context, h);
-        if (h.Counts.Max() == 0)
+        if (h.TallestInView <= 0)
         {
             var empty = Text("No calls in this range", size: 12);
             context.DrawText(empty, new Point(plot.Center.X - empty.Width / 2, plot.Center.Y - empty.Height / 2));
@@ -336,6 +353,7 @@ public sealed class HistogramChart : ChartBase
                         DrawBars(context, h, Brush("SeriesBrush"));
             }
             else DrawBars(context, h, Brush("SeriesBrush"));
+            if (h.BaselineCounts is not null) DrawBaseline(context, h);
             DrawSelectedCall(context, h);
         }
         DrawHover(context, h);
@@ -354,26 +372,53 @@ public sealed class HistogramChart : ChartBase
     {
         foreach (var bar in _moving ?? Bars(h))
         {
-            if (bar.Count < 0.01) continue;
+            if (bar.Height <= 0 || bar.Height < 0.01 && h.BaselineCounts is null) continue;
             var (left, width) = BarX(bar.From, bar.To);
             if (left > Plot.Right || left + width < Plot.Left) continue;
-            var calls = (int)Math.Ceiling(bar.Count);
+            var calls = (int)Math.Ceiling(bar.Height);
             var gap = BlockGap(width);
             if (gap > 0)
             {
                 // While moving, a bar can have part of a call.
                 for (var i = 0; i < calls; i++)
                 {
-                    var block = Block((left, width), Math.Max(2, bar.Count * BlockHeight), calls, i);
+                    var block = Block((left, width), Math.Max(2, bar.Height * BlockHeight), calls, i);
                     if (block.Right >= Plot.Left && block.Left <= Plot.Right) context.DrawRectangle(brush, null, block, 2 * gap, 2 * gap);
                 }
                 continue;
             }
             // Keep a bin with a single slow call visible next to one with thousands.
-            var barHeight = Math.Max(Math.Min(2, 2 * bar.Count), bar.Count * BlockHeight);
+            var barHeight = Math.Max(h.BaselineCounts is null ? Math.Min(2, 2 * bar.Height) : 2, bar.Height * BlockHeight);
             var radius = Math.Min(Math.Min(4, width / 2), barHeight);
             context.DrawRectangle(brush, null, new RoundedRect(new Rect(left, Plot.Bottom - barHeight, width, barHeight), radius, radius, 0, 0));
         }
+    }
+
+    /// <summary>Draws one line along the tops of the baseline's bars. Where there are none, it stays out of the way.</summary>
+    private void DrawBaseline(DrawingContext context, Histogram h)
+    {
+        var bars = _moving ?? Bars(h);
+        var shape = new StreamGeometry();
+        using (var path = shape.Open())
+        {
+            var isOpen = false;
+            foreach (var bar in bars)
+            {
+                if (bar.Baseline <= 0)
+                {
+                    if (isOpen) { path.LineTo(new Point(XOf(bar.From), Plot.Bottom)); path.EndFigure(false); }
+                    isOpen = false;
+                    continue;
+                }
+                if (!isOpen) path.BeginFigure(new Point(XOf(bar.From), Plot.Bottom), false);
+                isOpen = true;
+                var y = Plot.Bottom - Math.Max(2, bar.Baseline * BlockHeight);
+                path.LineTo(new Point(XOf(bar.From), y));
+                path.LineTo(new Point(XOf(bar.To), y));
+            }
+            if (isOpen) { path.LineTo(new Point(XOf(bars[^1].To), Plot.Bottom)); path.EndFigure(false); }
+        }
+        context.DrawGeometry(null, new Pen(Brush("InkBrush"), 1.5, lineJoin: PenLineJoin.Round), shape);
     }
 
     private void DrawSelectedCall(DrawingContext context, Histogram h)
@@ -407,6 +452,9 @@ public sealed class HistogramChart : ChartBase
 
     private void DrawHover(DrawingContext context, Histogram h)
     {
+        if (_dragStart is null && Pointer is { } below && IsOnAxis(below))
+            DrawTooltip(context, below - new Vector(0, 50), "Drag to select a range of durations", "The other views then only show those calls.");
+        if (_dragStart is not null && _moveFrom is not null && _dragged) return;
         if (Pointer is not { } p || !Plot.Contains(p) || BinAt(p.X) is not { } bin) return;
         var binWidth = h.Edges[bin + 1] - h.Edges[bin];
         if (CallAt(p) is { } call)
@@ -418,9 +466,15 @@ public sealed class HistogramChart : ChartBase
                 $"at {call.Start}, {call.Thread}");
             return;
         }
-        if (h.Counts[bin] == 0) return;
+        if (h.Counts[bin] == 0 && h.BaselineCounts?[bin] is null or 0) return;
         var (left, width) = BarX(h, bin);
         context.DrawRectangle(null, new Pen(Brush("MutedInkBrush"), 0.5), new Rect(left, Plot.Top, width, Plot.Height).Intersect(Plot));
+        if (h.BaselineCounts is { } baseline)
+        {
+            DrawTooltip(context, p, $"{h.HeightOf(bin):0.#}% of calls ({h.Counts[bin]:N0}), baseline {h.BaselineHeightOf(bin):0.#}% ({baseline[bin]:N0})",
+                $"{DurationFormat.Format(h.Edges[bin], binWidth)} to {DurationFormat.Format(h.Edges[bin + 1], binWidth)}");
+            return;
+        }
         DrawTooltip(context, p,
             $"{h.Counts[bin]:N0} {(h.Counts[bin] == 1 ? "call" : "calls")} ({100.0 * h.Counts[bin] / Math.Max(1, Calls?.Count ?? 0):0.#}%)",
             $"{DurationFormat.Format(h.Edges[bin], binWidth)} to {DurationFormat.Format(h.Edges[bin + 1], binWidth)}");

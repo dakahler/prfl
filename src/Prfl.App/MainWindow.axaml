@@ -6,22 +6,26 @@
   <Window.Resources>
     <DataTemplate x:Key="HotSpotTemplate" x:DataType="app:HotSpotRow">
       <Button Classes="row" Click="OnHotSpot">
-        <Grid ColumnDefinitions="*,90,60,80,80" Background="Transparent" ToolTip.Tip="{Binding Tip}">
+        <Grid ColumnDefinitions="*,90,60,Auto,80,80" Background="Transparent" ToolTip.Tip="{Binding Tip}">
           <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
           <Border Grid.Column="1" Width="{Binding BarWidth}" Height="10" CornerRadius="2" Background="{DynamicResource SeriesBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0,0,0" />
+          <Border Grid.Column="1" Width="2" Height="14" Background="{DynamicResource InkBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="{Binding BeforeMargin}" IsVisible="{Binding HasBefore}" />
           <TextBlock Grid.Column="2" Classes="right" FontSize="12" Text="{Binding Share}" VerticalAlignment="Center" />
-          <TextBlock Grid.Column="3" Classes="right" FontSize="12" Text="{Binding Cpu}" VerticalAlignment="Center" />
-          <TextBlock Grid.Column="4" Classes="right" FontSize="12" Text="{Binding Elapsed}" VerticalAlignment="Center" />
+          <Panel Grid.Column="3" Width="60" IsVisible="{Binding $parent[Window].((app:MainViewModel)DataContext).IsComparing}"><TextBlock Classes="right muted" FontSize="12" Text="{Binding BeforeText}" VerticalAlignment="Center" /></Panel>
+          <TextBlock Grid.Column="4" Classes="right" FontSize="12" Text="{Binding Cpu}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="5" Classes="right" FontSize="12" Text="{Binding Elapsed}" VerticalAlignment="Center" />
         </Grid>
       </Button>
     </DataTemplate>
     <DataTemplate x:Key="ThreadTemplate" x:DataType="app:HotSpotRow">
-        <Grid ColumnDefinitions="*,90,60,80,80" Background="Transparent" ToolTip.Tip="{Binding Tip}" Margin="8,4">
+        <Grid ColumnDefinitions="*,90,60,Auto,80,80" Background="Transparent" ToolTip.Tip="{Binding Tip}" Margin="8,4">
           <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
           <Border Grid.Column="1" Width="{Binding BarWidth}" Height="10" CornerRadius="2" Background="{DynamicResource SeriesBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0,0,0" />
+          <Border Grid.Column="1" Width="2" Height="14" Background="{DynamicResource InkBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="{Binding BeforeMargin}" IsVisible="{Binding HasBefore}" />
           <TextBlock Grid.Column="2" Classes="right" FontSize="12" Text="{Binding Share}" VerticalAlignment="Center" />
-          <TextBlock Grid.Column="3" Classes="right" FontSize="12" Text="{Binding Cpu}" VerticalAlignment="Center" />
-          <TextBlock Grid.Column="4" Classes="right" FontSize="12" Text="{Binding Elapsed}" VerticalAlignment="Center" />
+          <Panel Grid.Column="3" Width="60" IsVisible="{Binding $parent[Window].((app:MainViewModel)DataContext).IsComparing}"><TextBlock Classes="right muted" FontSize="12" Text="{Binding BeforeText}" VerticalAlignment="Center" /></Panel>
+          <TextBlock Grid.Column="4" Classes="right" FontSize="12" Text="{Binding Cpu}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="5" Classes="right" FontSize="12" Text="{Binding Elapsed}" VerticalAlignment="Center" />
         </Grid>
     </DataTemplate>
   </Window.Resources>
@@ -111,6 +115,7 @@
               <DataGrid.Styles>
                 <Style Selector="DataGridCell.name" x:DataType="app:FunctionRow"><Setter Property="ToolTip.Tip" Value="{Binding Name}" /></Style>
                 <Style Selector="DataGridCell.module" x:DataType="app:FunctionRow"><Setter Property="ToolTip.Tip" Value="{Binding Module}" /></Style>
+                <Style Selector="DataGridCell.difference"><Setter Property="ToolTip.Tip" Value="How far apart the two histograms are: how much the calls would have to change, on average, to turn one into the other." /></Style>
                 <Style Selector="DataGridCell.name TextBlock, DataGridCell.module TextBlock"><Setter Property="TextTrimming" Value="CharacterEllipsis" /></Style>
               </DataGrid.Styles>
               <DataGrid.Columns>
@@ -120,6 +125,9 @@
                 <DataGridTextColumn Header="Average" Binding="{Binding Average}" SortMemberPath="AverageMs" CellStyleClasses="number" />
                 <DataGridTextColumn Header="Max" Binding="{Binding Max}" SortMemberPath="MaxMs" CellStyleClasses="number" />
                 <DataGridTextColumn Header="Module" Binding="{Binding Module}" CellStyleClasses="module" Width="110" />
+                <!-- Only while comparing. New columns go at the end, because saved views have their positions. -->
+                <DataGridTextColumn Header="Change" Binding="{Binding ChangeText}" SortMemberPath="ChangeShare" CellStyleClasses="number" IsVisible="False" />
+                <DataGridTextColumn Header="Difference" Binding="{Binding Difference}" SortMemberPath="DifferenceMs" CellStyleClasses="number difference" IsVisible="False" />
               </DataGrid.Columns>
             </DataGrid>
           </DockPanel>
@@ -238,12 +246,31 @@
       </Border>
 
       <Grid Name="RightPane" Grid.Column="2" RowDefinitions="Auto,5*,8,2*" IsVisible="{Binding HasProfile}">
-        <TabStrip Name="ViewTabs" SelectedIndex="{Binding ViewIndex}" Margin="0,0,0,8">
-          <TabStripItem Content="Summary" />
-          <TabStripItem Content="Timeline" />
-          <TabStripItem Content="Histogram" />
-          <TabStripItem Content="Code" />
-        </TabStrip>
+        <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,8">
+          <TabStrip Name="ViewTabs" SelectedIndex="{Binding ViewIndex}">
+            <TabStripItem Content="Summary" />
+            <TabStripItem Content="Timeline" />
+            <TabStripItem Content="Histogram" />
+            <TabStripItem Content="Code" />
+          </TabStrip>
+          <!-- What the views are limited to and compared with. Here, it can be seen and undone from each of them. -->
+          <DockPanel Grid.Column="1" HorizontalAlignment="Right" Margin="12,0,0,0" LastChildFill="True">
+            <Button Name="StopComparingButton" DockPanel.Dock="Right" Classes="clear" Command="{Binding StopComparingCommand}" IsVisible="{Binding IsComparing}"
+                    ToolTip.Tip="Stop comparing" AutomationProperties.Name="Stop comparing"><Path Data="M0,0 L8,8 M8,0 L0,8" StrokeThickness="1.4" Stroke="{DynamicResource InkBrush}" /></Button>
+            <StackPanel Name="RangeChip" DockPanel.Dock="Left" Orientation="Horizontal" IsVisible="{Binding HasTimelineRange}" Margin="0,0,12,0">
+              <TextBlock Text="{Binding TimelineRangeText}" FontSize="12" VerticalAlignment="Center"
+                         ToolTip.Tip="All views only show this part of the recording. Calls that ran partly in it keep their full duration. Totals only count the time in it." />
+              <Button Name="ClearRangeButton" Classes="clear" Command="{Binding ClearTimelineRangeCommand}"
+                      ToolTip.Tip="Show the whole recording" AutomationProperties.Name="Show the whole recording"><Path Data="M0,0 L8,8 M8,0 L0,8" StrokeThickness="1.4" Stroke="{DynamicResource InkBrush}" /></Button>
+            </StackPanel>
+            <Button Name="CompareButton" Click="OnCompare" IsEnabled="{Binding !IsBusy}" ToolTip.Tip="{Binding CompareTip}">
+              <DockPanel>
+                <Path DockPanel.Dock="Right" Data="M0,0 L4,4 L8,0" StrokeThickness="1.2" Stroke="{DynamicResource InkBrush}" VerticalAlignment="Center" Margin="7,0,0,0" />
+                <TextBlock Text="{Binding CompareText}" TextTrimming="CharacterEllipsis" MaxWidth="320" />
+              </DockPanel>
+            </Button>
+          </DockPanel>
+        </Grid>
 
         <Panel Grid.Row="1">
           <Panel IsVisible="{Binding ShowsHistogram}">
@@ -251,27 +278,25 @@
                          HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding ShowsSelectHint}" />
               <TextBlock Name="HiddenMessage" Classes="muted" TextWrapping="Wrap" TextAlignment="Center" Margin="24"
                          HorizontalAlignment="Center" VerticalAlignment="Center"
-                         IsVisible="{Binding HiddenFunction, Converter={x:Static ObjectConverters.IsNotNull}}"><Run Text="{Binding HiddenFunction}" /><Run Text=" has no calls in this thread. Select another function, or " /><InlineUIContainer BaselineAlignment="Center"><HyperlinkButton Content="switch back" Command="{Binding SwitchBackCommand}" Padding="0" BorderThickness="0" Margin="0,3,0,0" /></InlineUIContainer><Run Text=" to see it again." /></TextBlock>
+                         IsVisible="{Binding HiddenFunction, Converter={x:Static ObjectConverters.IsNotNull}}"><Run Text="{Binding HiddenFunction}" /><Run Text="{Binding HiddenReason, Mode=OneWay}" /><Run Text=". Select another function, or " /><InlineUIContainer BaselineAlignment="Center"><HyperlinkButton Content="switch back" Command="{Binding SwitchBackCommand}" Padding="0" BorderThickness="0" Margin="0,3,0,0" /></InlineUIContainer><Run Text=" to see it again." /></TextBlock>
 
               <Grid Name="HistogramPane" RowDefinitions="Auto,3*,8,2*" IsVisible="{Binding HasFunction}">
                 <StackPanel Spacing="8" Margin="4,0,0,10">
                   <SelectableTextBlock Text="{Binding SelectedFunction.Name}" ToolTip.Tip="{Binding SelectedFunction.Name}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                  <ItemsControl>
+                  <ItemsControl Name="StatList" ItemsSource="{Binding StatItems}">
                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                    <ItemsControl.Styles>
-                      <Style Selector="StackPanel.stat"><Setter Property="Margin" Value="0,0,24,0" /></Style>
-                      <Style Selector="StackPanel.stat > TextBlock:nth-child(2)"><Setter Property="FontSize" Value="15" /></Style>
-                    </ItemsControl.Styles>
-                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="Calls seen" /><TextBlock Text="{Binding StatCount}" /></StackPanel>
-                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="Median" /><TextBlock Text="{Binding StatMedian}" /></StackPanel>
-                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="Average" /><TextBlock Text="{Binding StatMean}" /></StackPanel>
-                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="90th percentile" /><TextBlock Text="{Binding StatP90}" /></StackPanel>
-                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="99th percentile" /><TextBlock Text="{Binding StatP99}" /></StackPanel>
-                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="Min" /><TextBlock Text="{Binding StatMin}" /></StackPanel>
-                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="Max" /><TextBlock Text="{Binding StatMax}" /></StackPanel>
-                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="Std. deviation" /><TextBlock Text="{Binding StatStdDev}" /></StackPanel>
-                    <StackPanel Classes="stat"><TextBlock Classes="caption" Text="Total" /><TextBlock Text="{Binding StatTotal}" /></StackPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="app:StatItem">
+                        <StackPanel Margin="0,0,24,3" Background="Transparent" ToolTip.Tip="{Binding Tip}">
+                          <TextBlock Classes="caption" Text="{Binding Label}" />
+                          <TextBlock Text="{Binding Value}" FontSize="15" />
+                          <TextBlock Classes="caption" Text="{Binding Before}" IsVisible="{Binding Before, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
                   </ItemsControl>
+                  <TextBlock Name="CompareNote" Classes="caption" Text="{Binding CompareNote}" TextWrapping="Wrap"
+                             IsVisible="{Binding CompareNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
                   <TextBlock Classes="caption" Text="{Binding Hint}" TextWrapping="Wrap"
                              IsVisible="{Binding Hint, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 </StackPanel>
@@ -300,11 +325,15 @@
                           </ComboBox>
                         </StackPanel>
                       </StackPanel>
-                      <TextBlock Classes="heading" Text="Number of calls by duration" VerticalAlignment="Center"
-                                 ToolTip.Tip="Click a bar to show only its calls, or drag across several. Scroll to zoom in until each call has its own block, then click a block to select that call. Scroll sideways to move." />
+                      <TextBlock Classes="heading" Text="{Binding HistogramTitle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                 ToolTip.Tip="Click a bar to show only its calls, or drag along the axis to choose a range. Scroll to zoom in until each call has its own block, then click a block to select that call. Drag to move when zoomed in." />
                     </DockPanel>
                     <TextBlock DockPanel.Dock="Bottom" Classes="caption" Text="{Binding ZoomNote}" Margin="0,2,8,4" TextWrapping="Wrap"
                                IsVisible="{Binding ZoomNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    <WrapPanel Name="CompareLegend" DockPanel.Dock="Top" IsVisible="{Binding IsComparing}" Margin="0,2,8,2">
+                      <StackPanel Orientation="Horizontal" Margin="0,0,16,0"><Border Classes="swatch" Margin="0,0,6,0" Background="{DynamicResource SeriesBrush}" /><TextBlock Classes="caption" Text="{Binding OwnName}" MaxWidth="280" TextTrimming="CharacterEllipsis" /></StackPanel>
+                      <StackPanel Orientation="Horizontal"><Border Classes="swatch" Margin="0,0,6,0" BorderThickness="1.5" BorderBrush="{DynamicResource InkBrush}" /><TextBlock Classes="caption" Text="{Binding BaselineName, StringFormat='{}{0} (baseline)'}" MaxWidth="320" TextTrimming="CharacterEllipsis" /></StackPanel>
+                    </WrapPanel>
                     <app:HistogramChart Histogram="{Binding Histogram}" Calls="{Binding AllCalls}" Selection="{Binding Range}"
                                         View="{Binding Zoom}" Selected="{Binding SelectedCall}" HeightShare="{Binding HeightShare}" />
                   </DockPanel>
@@ -327,7 +356,7 @@
                 <Button DockPanel.Dock="Right" Content="Reset zoom" Command="{Binding ResetTimelineCommand}"
                         IsVisible="{Binding TimelineView, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 <TextBlock Classes="heading" Text="Calls over time" VerticalAlignment="Center"
-                           ToolTip.Tip="Each block is a call, with its caller above it. Scroll to zoom and drag to move. Hold Alt and scroll to move up or down. Click a thread's name to hide its calls." />
+                           ToolTip.Tip="Each block is a call, with its caller above it. Scroll to zoom and drag to move. Hold Alt and scroll to move up or down. Click a thread's name to hide its calls. Drag along the time scale to limit all views to that time." />
                 <StackPanel Orientation="Horizontal" Margin="8,0">
                   <Border Classes="swatch" Background="{DynamicResource OwnCodeBrush}" /><TextBlock Classes="caption" Text="Your program" VerticalAlignment="Center" />
                   <Border Classes="swatch" Background="{DynamicResource OtherCodeBrush}" /><TextBlock Classes="caption" Text="Libraries" VerticalAlignment="Center" />
@@ -335,7 +364,10 @@
                   <Border Classes="swatch" Background="{DynamicResource HighlightBrush}" /><TextBlock Classes="caption" Text="Selected call" VerticalAlignment="Center" />
                 </StackPanel>
               </DockPanel>
-              <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8" Height="26">
+              <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" Height="26">
+              <Button Name="LimitButton" DockPanel.Dock="Right" Content="Show only this time" Command="{Binding LimitToViewCommand}" IsVisible="{Binding CanLimitToView}"
+                      ToolTip.Tip="Limits all views to the part of the recording shown here. To choose another part, drag along the time scale." />
+              <StackPanel Orientation="Horizontal" Spacing="8">
                 <CheckBox Name="LoopBox" Content="Mark main loop" IsChecked="{Binding ShowsLoop}" MinHeight="0"
                           ToolTip.Tip="Draws a dotted line at the start of each turn of the program's main loop, as far as prfl can tell." />
                 <Button Name="LoopButton" Click="OnLoop" IsVisible="{Binding ShowsLoop}" ToolTip.Tip="Choose the function that starts each turn of the loop.">
@@ -347,6 +379,7 @@
                 <TextBlock Classes="caption" Text="{Binding LoopNote}" VerticalAlignment="Center" IsVisible="{Binding ShowsLoop}" />
                 <TextBlock Classes="caption" Text="Zoom in to see the lines." IsVisible="{Binding #Timeline.HidesLoop}" VerticalAlignment="Center" />
               </StackPanel>
+              </DockPanel>
               <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0" Height="26">
                 <Button Name="ShowHistogramButton" DockPanel.Dock="Right" Classes="accent" Content="Show histogram" Command="{Binding ShowHistogramCommand}" IsVisible="{Binding HasFunction}" />
                 <TextBlock Text="{Binding TimelineNote}" ToolTip.Tip="{Binding TimelineNote}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
@@ -355,7 +388,7 @@
                          Value="{Binding #Timeline.Offset, Mode=TwoWay}" SmallChange="18" LargeChange="180" AllowAutoHide="False"
                          IsVisible="{Binding #Timeline.MaxOffset}" />
               <app:TimelineChart Name="Timeline" Profile="{Binding Profile}" ThreadId="{Binding ShownThreadId}" SelectedFunctionId="{Binding SelectedFunctionId}"
-                                 Selected="{Binding SelectedCall}" View="{Binding TimelineView}" Loop="{Binding MarkedLoop}" />
+                                 Selected="{Binding SelectedCall}" View="{Binding TimelineView}" Range="{Binding TimelineRange}" Loop="{Binding MarkedLoop}" />
             </DockPanel>
           </Border>
 
@@ -404,42 +437,74 @@
                       <StackPanel Margin="0,0,28,8">
                         <TextBlock Classes="caption" Text="{Binding Label}" />
                         <SelectableTextBlock Text="{Binding Value}" TextTrimming="CharacterEllipsis" MaxWidth="420" />
+                        <TextBlock Classes="caption" Text="{Binding Before}" TextTrimming="CharacterEllipsis" MaxWidth="420" IsVisible="{Binding Before, Converter={x:Static ObjectConverters.IsNotNull}}" />
                       </StackPanel>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
                 <TextBlock Classes="caption" Text="This recording has no CPU times, so the lists below use elapsed time, which includes waiting." TextWrapping="Wrap"
                            IsVisible="{Binding LacksCpuTimes}" />
+                <StackPanel Name="ChangedList" Spacing="2" IsVisible="{Binding ChangedFunctions.Count}">
+                  <TextBlock Classes="heading" Text="Biggest changes" />
+                  <TextBlock Classes="caption" Text="Functions of your program whose call durations differ most, also counting how often they were called. Click one to compare its histograms." TextWrapping="Wrap" Margin="0,0,0,4" />
+                  <Grid ColumnDefinitions="*,48,68,68,62,74" Margin="8,0">
+                    <TextBlock Classes="caption" Text="Function" />
+                    <TextBlock Grid.Column="1" Classes="caption right" Text="Calls" />
+                    <TextBlock Grid.Column="2" Classes="caption right" Text="Average" />
+                    <TextBlock Grid.Column="3" Classes="caption right" Text="Was" />
+                    <TextBlock Grid.Column="4" Classes="caption right" Text="Change" />
+                    <TextBlock Grid.Column="5" Classes="caption right" Text="Difference" />
+                  </Grid>
+                  <ItemsControl ItemsSource="{Binding ChangedFunctions}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="app:FunctionRow">
+                        <Button Classes="row" Click="OnChangedFunction">
+                          <Grid ColumnDefinitions="*,48,68,68,62,74" Background="Transparent" ToolTip.Tip="{Binding Name}">
+                            <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="1" Classes="right" FontSize="12" Text="{Binding Calls}" />
+                            <TextBlock Grid.Column="2" Classes="right" FontSize="12" Text="{Binding Average}" />
+                            <TextBlock Grid.Column="3" Classes="right muted" FontSize="12" Text="{Binding AverageBefore}" />
+                            <TextBlock Grid.Column="4" Classes="right" FontSize="12" Text="{Binding ChangeText}" />
+                            <TextBlock Grid.Column="5" Classes="right" FontSize="12" Text="{Binding Difference}" />
+                          </Grid>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
                 <StackPanel Spacing="2" IsVisible="{Binding OwnHotSpots.Count}">
                   <TextBlock Classes="heading" Text="Hot spots in your program" />
                   <TextBlock Classes="caption" Text="Each function with the library code it called. Click one to see its histogram." TextWrapping="Wrap" Margin="0,0,0,4" />
-                  <Grid ColumnDefinitions="*,90,60,80,80" Margin="8,0">
+                  <Grid ColumnDefinitions="*,90,60,Auto,80,80" Margin="8,0">
                     <TextBlock Classes="caption" Text="Function" />
                     <TextBlock Grid.Column="2" Classes="caption right" Text="Share" />
-                    <TextBlock Grid.Column="3" Classes="caption right" Text="CPU time" />
-                    <TextBlock Grid.Column="4" Classes="caption right" Text="Elapsed" />
+                    <Panel Grid.Column="3" Width="60" IsVisible="{Binding IsComparing}"><TextBlock Classes="caption right" Text="Was" /></Panel>
+                    <TextBlock Grid.Column="4" Classes="caption right" Text="CPU time" />
+                    <TextBlock Grid.Column="5" Classes="caption right" Text="Elapsed" />
                   </Grid>
                   <ItemsControl ItemsSource="{Binding OwnHotSpots}" ItemTemplate="{StaticResource HotSpotTemplate}" />
                 </StackPanel>
                 <StackPanel Spacing="2" IsVisible="{Binding HotSpots.Count}">
                   <TextBlock Classes="heading" Text="Hot spots in all code" />
                   <TextBlock Classes="caption" Text="Time in each function itself, without the functions it called." TextWrapping="Wrap" Margin="0,0,0,4" />
-                  <Grid ColumnDefinitions="*,90,60,80,80" Margin="8,0">
+                  <Grid ColumnDefinitions="*,90,60,Auto,80,80" Margin="8,0">
                     <TextBlock Classes="caption" Text="Function" />
                     <TextBlock Grid.Column="2" Classes="caption right" Text="Share" />
-                    <TextBlock Grid.Column="3" Classes="caption right" Text="CPU time" />
-                    <TextBlock Grid.Column="4" Classes="caption right" Text="Elapsed" />
+                    <Panel Grid.Column="3" Width="60" IsVisible="{Binding IsComparing}"><TextBlock Classes="caption right" Text="Was" /></Panel>
+                    <TextBlock Grid.Column="4" Classes="caption right" Text="CPU time" />
+                    <TextBlock Grid.Column="5" Classes="caption right" Text="Elapsed" />
                   </Grid>
                   <ItemsControl ItemsSource="{Binding HotSpots}" ItemTemplate="{StaticResource HotSpotTemplate}" />
                 </StackPanel>
                 <StackPanel Spacing="2" IsVisible="{Binding BusyThreads.Count}">
                   <TextBlock Classes="heading" Text="Busiest threads" />
                   <TextBlock Classes="caption" Text="Elapsed time includes waiting." TextWrapping="Wrap" Margin="0,0,0,4" />
-                  <Grid ColumnDefinitions="*,90,60,80,80" Margin="8,0">
+                  <Grid ColumnDefinitions="*,90,60,Auto,80,80" Margin="8,0">
                     <TextBlock Classes="caption" Text="Thread" />
                     <TextBlock Grid.Column="2" Classes="caption right" Text="Share" />
-                    <TextBlock Grid.Column="3" Classes="caption right" Text="CPU time" />
-                    <TextBlock Grid.Column="4" Classes="caption right" Text="Elapsed" />
+                    <Panel Grid.Column="3" Width="60" IsVisible="{Binding IsComparing}"><TextBlock Classes="caption right" Text="Was" /></Panel>
+                    <TextBlock Grid.Column="4" Classes="caption right" Text="CPU time" />
+                    <TextBlock Grid.Column="5" Classes="caption right" Text="Elapsed" />
                   </Grid>
                   <ItemsControl ItemsSource="{Binding BusyThreads}" ItemTemplate="{StaticResource ThreadTemplate}" />
                 </StackPanel>

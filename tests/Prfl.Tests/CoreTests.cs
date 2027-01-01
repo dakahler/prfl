@@ -102,12 +102,13 @@ public class ProfileSummaryTests
             Stacks = [Stack(main), Stack(main, work), Stack(main, work, library), Stack(sleep), Stack(main, sleep)],
             CpuDeltasMs = [0, 1, 1, 0.5, 0.5, 0, 0.1],
         }, 0, 1, _ => { });
-        var s = ProfileSummary.Build(new Profile
+        static Profile Profile(ThreadSamples[] samples) => new()
         {
-            Path = "", IntervalMs = 1, IsSymbolicated = true, CallsByFunction = [], Samples = [samples],
+            Path = "", IntervalMs = 1, IsSymbolicated = true, CallsByFunction = [], Samples = samples,
             Functions = [new(0, "main", "App.exe"), new(1, "work", "app.exe"), new(2, "library", "lib.dll"), new(3, "sleep", "lib.dll")],
             Threads = [new ThreadInfo(0, "", "app", "", "", 7)],
-        });
+        };
+        var s = ProfileSummary.Build(Profile([samples]));
         Assert.Equal(105, s.LengthMs);
         Assert.Equal(3.1, s.CpuMs, 6);
         Assert.Equal([library, work, sleep, main], s.Functions.Select(f => f.Id));
@@ -117,6 +118,15 @@ public class ProfileSummaryTests
         Assert.Equal(1, s.OwnFunctions.Sum(f => f.Share), 6);
         Assert.Equal(101, s.OwnFunctions[1].ElapsedMs, 6);
         Assert.Equal(105, s.Threads[0].ElapsedMs, 6);
+        Assert.Equal(6, s.SampleCount); // Without the broken one.
+
+        // Only the time in a range counts, also where a sample stands for time on both sides of its edge.
+        var part = ProfileSummary.Build(Profile([samples]), new TimeRange(1.75, 25));
+        Assert.Equal((23.25, 3, 2), (part.LengthMs, part.SampleCount, part.CpuMs));
+        Assert.Equal(23.25, part.Threads[0].ElapsedMs, 6);
+        // The library runs until 4.5, because the broken stack in between is ignored. Then the sleep starts.
+        Assert.Equal(2.75, part.Functions.Single(f => f.Id == library).ElapsedMs, 6);
+        Assert.Equal(20.5, part.Functions.Single(f => f.Id == sleep).ElapsedMs, 6);
     }
 }
 
@@ -434,6 +444,9 @@ public class CallTreeTests
             [E(Main, 2), E(Work, 4), E(Inner, 5)], [E(Main, 2), E(Work, 6)], [E(Main, 1)]);
         Assert.Equal("0:4/0(1*:4/2.5(2:1.5/1.5()))", Show(CallTree.Build(p, p.CallsByFunction[Work])));
         Assert.Equal("0:1.5/0(1:1.5/0(2*:1.5/1.5()))", Show(CallTree.Build(p, p.CallsByFunction[Inner])));
+        // "Work" ran from 0.5 to 4.5 and called "Inner" from 2 to 3.5. Functions without time in the range are left out.
+        Assert.Equal("0:1.5/0(1*:1.5/1(2:0.5/0.5()))", Show(CallTree.Build(p, p.CallsByFunction[Work], new TimeRange(3, 9))));
+        Assert.Equal("0:0.5/0(1*:0.5/0.5())", Show(CallTree.Build(p, p.CallsByFunction[Work], new TimeRange(4, 9))));
     }
 
     [Fact]
@@ -450,6 +463,74 @@ public class CallTreeTests
         Assert.Equal(2, p.CallsByFunction[Work].Count);
         Assert.Equal("0:1/0(1*:1/0(1:1/1()))", Show(CallTree.Build(p, p.CallsByFunction[Work])));
         Assert.Equal("0:1/0(1:1/0(1*:1/1()))", Show(CallTree.Build(p, p.CallsByFunction[Work].Where(c => c.IsRecursive))));
+    }
+}
+
+public class ComparisonTests
+{
+    [Theory]
+    [InlineData(new double[] { 1, 2, 3 }, new double[] { 3, 2, 1 }, 0)]
+    [InlineData(new double[] { 1, 2, 3 }, new double[] { 2, 3, 4 }, 1)]
+    // The average is the same, but every call changed.
+    [InlineData(new double[] { 5, 5 }, new double[] { 1, 9 }, 4)]
+    // Twice as many calls make no difference, and the numbers don't need to divide evenly.
+    [InlineData(new double[] { 1, 1, 7, 7 }, new double[] { 1, 7 }, 0)]
+    [InlineData(new double[] { 1, 1, 4 }, new double[] { 1, 4 }, 0.5)]
+    [InlineData(new double[] { 1 }, new double[0], 0)]
+    public void Measures_how_far_apart_histograms_are(double[] a, double[] b, double expected)
+    {
+        Assert.Equal(expected, ProfileComparison.Difference(a, b), 9);
+        Assert.Equal(expected, ProfileComparison.Difference(b, a), 9);
+    }
+
+    private static Profile Make(string program, string[] functions, params ThreadInfo[] threads) => new()
+    {
+        Path = "", IntervalMs = 1, IsSymbolicated = true, CallsByFunction = [], Samples = [], Threads = threads,
+        Functions = [.. functions.Select((f, i) => new FunctionInfo(i, f, f.StartsWith("lib") ? "lib.so" : program))],
+    };
+
+    private static ThreadInfo Thread(int id, string name, string process, string pid, string tid) => new(id, name, process, pid, tid, 1);
+
+    [Fact]
+    public void Finds_functions_by_name_and_threads_by_role()
+    {
+        var now = Make("game", ["lib_a", "work", "added"], Thread(0, "game", "game", "7", "7"), Thread(1, "audio", "game", "7", "8"));
+        var before = Make("game", ["work", "gone", "lib_a"], Thread(0, "audio", "game", "3", "4"), Thread(1, "game", "game", "3", "3"), Thread(2, "audio", "game", "3", "5"));
+        var c = new ProfileComparison(now, before);
+        Assert.Equal([2, 0, null], new[] { 0, 1, 2 }.Select(i => c.FindFunction(i)));
+        Assert.Equal([0, 2], c.FindThreads(1).Order());
+
+        // A program built under another name still matches, but a library's function doesn't match the program's.
+        var renamed = Make("game-old", ["work", "lib_a"], Thread(0, "game-old", "game-old", "3", "3"));
+        Assert.Equal([1, 0, null], new[] { 0, 1, 2 }.Select(i => new ProfileComparison(now, renamed).FindFunction(i)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Both_sets_share_their_bins_and_show_shares(bool log)
+    {
+        double[] now = [2, 2, 2, 10], before = [4, 4, 4, 4, 4, 4, 4, 4, 30, 30];
+        var h = Histogram.Build(now, 200, log, 1, null, before)!;
+        Assert.Equal((4, 10), (h.Counts.Sum(), h.BaselineCounts!.Sum()));
+        Assert.Equal((75, 0), (h.HeightOf(h.BinOf(2)!.Value), h.BaselineHeightOf(h.BinOf(2)!.Value)));
+        Assert.Equal((0, 20), (h.HeightOf(h.BinOf(30)!.Value), h.BaselineHeightOf(h.BinOf(30)!.Value)));
+        Assert.Equal(80, h.TallestHeight);
+
+        // Zooming doesn't change the scale.
+        var zoomed = Histogram.Build(now, 200, log, 1, (20, 40), before)!;
+        Assert.Equal((80, 20), (zoomed.TallestHeight, zoomed.TallestInView));
+        var alone = Histogram.Build(now, 200, log, 1, null, [])!;
+        Assert.Equal((75, 0), (alone.TallestHeight, alone.BaselineCounts!.Sum()));
+    }
+
+    [Fact]
+    public void A_range_includes_calls_that_ran_partly_in_it()
+    {
+        var range = new TimeRange(10, 20);
+        Call At(double start, double duration) => new() { StartMs = start, DurationMs = duration };
+        Assert.Equal([false, true, true, true, false], new[] { At(5, 5 + 1e-9), At(5, 6), At(12, 1), At(5, 50), At(20, 1) }.Select(range.Includes));
+        Assert.Equal(1, range.Overlap(At(5, 6)));
     }
 }
 

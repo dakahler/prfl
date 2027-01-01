@@ -63,12 +63,12 @@ public sealed partial class MainViewModel
         (CodeWarning, CodeMessage, CanFindSource, CanRefreshLines) = (null, null, false, false);
         if (_profile is null || SelectedFunction is not { } function || Calls.Count == 0)
         {
-            Hide(HiddenFunction is { } hidden ? $"{hidden} has no calls in this thread." : "Select a function to see the time spent on each line of its source code.");
+            Hide(HiddenFunction is { } hidden ? $"{hidden}{HiddenReason}." : "Select a function to see the time spent on each line of its source code.");
             CodeTitle = CodeNote = null;
             return;
         }
 
-        var times = LineTimes.Build(_profile, SelectedCall is { } one ? [one.Call] : Calls.Select(c => c.Call));
+        var times = LineTimes.Build(_profile, SelectedCall is { } one ? [one.Call] : Calls.Select(c => c.Call), TimelineRange?.ToTime());
         HasCodeCpuTimes = times.HasCpuTimes;
         var useCpu = times.HasCpuTimes && CodeTimeIndex == 0;
         var total = useCpu ? times.TotalCpuMs : times.TotalMs;

@@ -9,7 +9,7 @@ public sealed partial class MainViewModel
     private bool _pickingInTimeline;
 
     /// <summary>The range of time the timeline is zoomed to, or null to show everything.</summary>
-    [ObservableProperty] private DurationRange? _timelineView;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanLimitToView))] private DurationRange? _timelineView;
 
     /// <summary>Guesses at the program's main loop, with the most likely first.</summary>
     public IReadOnlyList<ProgramLoop> PossibleLoops { get; private set; } = [];

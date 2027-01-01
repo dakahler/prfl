@@ -30,9 +30,10 @@ public static class CallTree
     /// Combines the stacks sampled during some calls of one function. The times add up to the durations of the
     /// calls. A recursive call inside another of the calls isn't counted again.
     /// </summary>
-    public static CallTreeNode Build(Profile profile, IEnumerable<Call> calls)
+    /// <param name="range">Only counts time in this range.</param>
+    public static CallTreeNode Build(Profile profile, IEnumerable<Call> calls, TimeRange? range = null)
     {
-        var times = TimePerStack(profile, WithoutNested(calls));
+        var times = TimePerStack(profile, WithoutNested(calls), range);
         var root = new CallTreeNode(-1);
         foreach (var (path, ms) in times)
         {
@@ -66,15 +67,19 @@ public static class CallTree
     }
 
     /// <summary>Divides the durations of the calls between their stacks. Many samples share a stack.</summary>
-    internal static Dictionary<Path, double> TimePerStack(Profile profile, List<Call> calls)
+    internal static Dictionary<Path, double> TimePerStack(Profile profile, List<Call> calls, TimeRange? range = null)
     {
         var times = new Dictionary<Path, double>();
-        foreach (var call in calls) AddCall(profile.Samples[call.ThreadId], call, profile.IntervalMs, times);
+        foreach (var call in calls) AddCall(profile.Samples[call.ThreadId], call, profile.IntervalMs, times, range ?? TimeRange.All);
+        // Without a range, keep even what took no time, so that every function that was seen is there.
+        if (range is not null)
+            foreach (var (path, ms) in times)
+                if (ms <= 0) times.Remove(path);
         return times;
     }
 
     /// <summary>Divides the call's duration between its stacks, in the same way as <see cref="CallReconstructor"/>.</summary>
-    private static void AddCall(ThreadSamples samples, Call call, double intervalMs, Dictionary<Path, double> times)
+    private static void AddCall(ThreadSamples samples, Call call, double intervalMs, Dictionary<Path, double> times, TimeRange range)
     {
         var time = call.StartMs;
         var last = call.FirstSample + call.Samples - 1;
@@ -98,7 +103,7 @@ public static class CallTree
         void AddUntil(int stack, int length, double end)
         {
             var path = new Path(call.ThreadId, stack, length, call.Depth);
-            times[path] = times.GetValueOrDefault(path) + Math.Max(0, end - time);
+            times[path] = times.GetValueOrDefault(path) + range.Overlap(time, end);
             time = end;
         }
     }

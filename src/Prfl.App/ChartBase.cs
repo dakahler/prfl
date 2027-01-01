@@ -10,6 +10,9 @@ namespace Prfl.App;
 /// <summary>Shared plot area, axes, text and tooltip drawing.</summary>
 public abstract class ChartBase : Control
 {
+    /// <summary>Shown where dragging selects a range. Made when needed, because it can't be before the app has started.</summary>
+    protected static Cursor RangeCursor => field ??= new(StandardCursorType.SizeWestEast);
+
     protected static readonly Thickness PlotMargin = new(64, 12, 16, 26);
     protected Point? Pointer { get; private set; }
 

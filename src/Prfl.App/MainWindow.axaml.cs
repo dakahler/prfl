@@ -46,9 +46,11 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(MainViewModel.SelectedCall) && ViewModel.SelectedCall is { } call)
                 CallGrid.ScrollIntoView(call, null);
+            if (e.PropertyName == nameof(MainViewModel.IsComparing)) ShowComparedColumns();
             if (e.PropertyName == nameof(MainViewModel.SelectedStackRow) && ViewModel.SelectedStackRow is { IsTarget: true } row)
                 Dispatcher.UIThread.Post(() => ShowInStack(row), DispatcherPriority.Background); // Once the new rows are laid out.
         };
+        Timeline.IsReselecting = () => ViewModel.IsReselecting;
         Timeline.CallPicked += ViewModel.SelectInTimeline;
         Timeline.CallOpened += _ => ViewModel.ViewIndex = MainViewModel.HistogramTab;
         AddHandler(DragDrop.DropEvent, OnDrop);
@@ -88,16 +90,21 @@ public partial class MainWindow : Window
 
     private async void OnOpen(object? sender, RoutedEventArgs e)
     {
+        if (await PickRecording("Open a recording") is { } path) await ViewModel.OpenAsync(path);
+    }
+
+    private async Task<string?> PickRecording(string title)
+    {
         // The picker can only start in a folder that exists.
         try { Directory.CreateDirectory(MainViewModel.RecordingsFolder); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Open a recording",
+            Title = title,
             SuggestedStartLocation = await StorageProvider.TryGetFolderFromPathAsync(MainViewModel.RecordingsFolder),
             FileTypeFilter = [RecordingFiles],
         });
-        if (files is [var file] && file.TryGetLocalPath() is { } path) await ViewModel.OpenAsync(path);
+        return files is [var file] ? file.TryGetLocalPath() : null;
     }
 
     private async void OnImport(object? sender, RoutedEventArgs e)
@@ -122,16 +129,7 @@ public partial class MainWindow : Window
     private MenuFlyout BuildRecentMenu()
     {
         var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
-        foreach (var path in ViewModel.Recent.Load())
-        {
-            var header = new StackPanel { Children = {
-                new TextBlock { Text = Path.GetFileNameWithoutExtension(path) },
-                new TextBlock { Text = RecentRow.ShortFolder(path), Classes = { "caption" }, MaxWidth = 420, TextTrimming = TextTrimming.PathSegmentEllipsis, HorizontalAlignment = HorizontalAlignment.Left } } };
-            var item = new MenuItem { Header = header };
-            ToolTip.SetTip(item, path);
-            item.Click += async (_, _) => await ViewModel.OpenAsync(path);
-            menu.Items.Add(item);
-        }
+        foreach (var path in ViewModel.Recent.Load()) menu.Items.Add(RecentItem(path, () => ViewModel.OpenAsync(path)));
         if (menu.Items.Count == 0)
         {
             menu.Items.Add(new MenuItem { Header = "No recent recordings", IsEnabled = false });
@@ -143,6 +141,51 @@ public partial class MainWindow : Window
         clear.Click += (_, _) => ViewModel.Recent.Clear();
         menu.Items.Add(clear);
         return menu;
+    }
+
+    /// <summary>The list has no room for all columns, so those about the comparison take the place of others.</summary>
+    private void ShowComparedColumns()
+    {
+        var hides = ViewModel.IsComparing ? ["Max", "Module"] : new[] { "Change", "Difference" };
+        // The list can't be sorted by a column that isn't there.
+        if (SortOf(FunctionGrid) is { } sort && hides.Contains(FunctionGrid.Columns[sort.Column].Header)) Sort(FunctionGrid, null);
+        foreach (var column in FunctionGrid.Columns)
+            if (column.Header is "Max" or "Module" or "Change" or "Difference") column.IsVisible = !hides.Contains(column.Header);
+    }
+
+    private void OnCompare(object? sender, RoutedEventArgs e)
+    {
+        var menu = BuildCompareMenu();
+        FlyoutBase.SetAttachedFlyout(CompareButton, menu);
+        menu.ShowAt(CompareButton);
+    }
+
+    private MenuFlyout BuildCompareMenu()
+    {
+        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        var open = ViewModel.Profile?.Path;
+        foreach (var path in ViewModel.Recent.Load().Where(p => p != open && p != ViewModel.BaselinePath)) menu.Items.Add(RecentItem(path, () => ViewModel.CompareAsync(path)));
+        if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+        void Add(string text, Func<Task> choose)
+        {
+            var item = new MenuItem { Header = text };
+            item.Click += async (_, _) => await choose();
+            menu.Items.Add(item);
+        }
+        Add("Another recording…", async () => { if (await PickRecording("Compare with a recording") is { } path) await ViewModel.CompareAsync(path); });
+        if (ViewModel.IsComparing) Add("Swap the two recordings", ViewModel.SwapAsync);
+        return menu;
+    }
+
+    private static MenuItem RecentItem(string path, Func<Task> choose)
+    {
+        var header = new StackPanel { Children = {
+            new TextBlock { Text = Path.GetFileNameWithoutExtension(path) },
+            new TextBlock { Text = RecentRow.ShortFolder(path), Classes = { "caption" }, MaxWidth = 420, TextTrimming = TextTrimming.PathSegmentEllipsis, HorizontalAlignment = HorizontalAlignment.Left } } };
+        var item = new MenuItem { Header = header };
+        ToolTip.SetTip(item, path);
+        item.Click += async (_, _) => await choose();
+        return item;
     }
 
     private void OnLoop(object? sender, RoutedEventArgs e)
@@ -203,6 +246,11 @@ public partial class MainWindow : Window
     private void OnHotSpot(object? sender, RoutedEventArgs e)
     {
         if (sender is Control { DataContext: HotSpotRow row }) ViewModel.OpenHotSpot(row);
+    }
+
+    private void OnChangedFunction(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: FunctionRow row }) ViewModel.OpenFromSummary(row.Function.Id);
     }
 
     private void OnStackDoubleTapped(object? sender, TappedEventArgs e)

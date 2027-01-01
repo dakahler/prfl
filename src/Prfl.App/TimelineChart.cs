@@ -8,7 +8,8 @@ namespace Prfl.App;
 
 /// <summary>
 /// Shows every call as a block over time, with one group of rows per thread and callers above the functions they
-/// called. Scroll or pinch to zoom, drag to move, click a block to select that call.
+/// called. Scroll or pinch to zoom, drag to move, click a block to select that call. Drag along the time scale to select a
+/// range of time.
 /// </summary>
 public sealed class TimelineChart : ChartBase
 {
@@ -22,6 +23,8 @@ public sealed class TimelineChart : ChartBase
         AvaloniaProperty.Register<TimelineChart, CallRow?>(nameof(Selected));
     public static readonly StyledProperty<DurationRange?> ViewProperty =
         AvaloniaProperty.Register<TimelineChart, DurationRange?>(nameof(View), defaultBindingMode: BindingMode.TwoWay);
+    public static readonly StyledProperty<DurationRange?> RangeProperty =
+        AvaloniaProperty.Register<TimelineChart, DurationRange?>(nameof(Range), defaultBindingMode: BindingMode.TwoWay);
     public static readonly StyledProperty<ProgramLoop?> LoopProperty =
         AvaloniaProperty.Register<TimelineChart, ProgramLoop?>(nameof(Loop));
     public static readonly DirectProperty<TimelineChart, bool> HidesLoopProperty =
@@ -34,6 +37,7 @@ public sealed class TimelineChart : ChartBase
         AvaloniaProperty.RegisterDirect<TimelineChart, double>(nameof(Viewport), c => c.Viewport);
 
     private const double RulerHeight = 22, HeaderHeight = 22, LaneHeight = 18, TrackGap = 6;
+    private const double EdgeWidth = 5;
     private const double MinSpanMs = 0.001, MinLoopSpacing = 24, MinRevealedWidth = 24;
 
     private sealed class Track(ThreadInfo thread, IReadOnlyList<IReadOnlyList<Call>> lanes)
@@ -52,8 +56,11 @@ public sealed class TimelineChart : ChartBase
     private bool _dragged, _picking, _revealWhenSized;
     private Call? _picked;
     private double? _offsetWhenSized;
+    // While a range is being selected: the end that stays where it is, and the range so far.
+    private double? _rangeAnchor;
+    private DurationRange? _newRange;
 
-    static TimelineChart() => AffectsRender<TimelineChart>(SelectedFunctionIdProperty, SelectedProperty, ViewProperty, OffsetProperty, LoopProperty);
+    static TimelineChart() => AffectsRender<TimelineChart>(SelectedFunctionIdProperty, SelectedProperty, ViewProperty, OffsetProperty, LoopProperty, RangeProperty);
 
     public TimelineChart() => AddHandler(PointerTouchPadGestureMagnifyEvent, (_, e) =>
     {
@@ -69,6 +76,8 @@ public sealed class TimelineChart : ChartBase
     public CallRow? Selected { get => GetValue(SelectedProperty); set => SetValue(SelectedProperty, value); }
     /// <summary>The visible range of time, or null to show everything.</summary>
     public DurationRange? View { get => GetValue(ViewProperty); set => SetValue(ViewProperty, value); }
+    /// <summary>The selected range of time, or null if nothing is left out.</summary>
+    public DurationRange? Range { get => GetValue(RangeProperty); set => SetValue(RangeProperty, value); }
     /// <summary>The loop to mark with a dotted line at the start of each turn.</summary>
     public ProgramLoop? Loop { get => GetValue(LoopProperty); set => SetValue(LoopProperty, value); }
     /// <summary>The loop's lines would be too close together, so they aren't drawn until the view is zoomed in.</summary>
@@ -100,6 +109,9 @@ public sealed class TimelineChart : ChartBase
     /// <summary>A call was double-clicked.</summary>
     public event Action<Call>? CallOpened;
 
+    /// <summary>Says whether the selected call is only being selected again, after a filter changed. That's no reason to move.</summary>
+    public Func<bool>? IsReselecting { get; set; }
+
     private double From => View?.FromMs ?? 0;
     private double Span => View is { } v ? v.ToMs - v.FromMs : _endMs;
     private double XOf(double ms) => (ms - From) / Span * Bounds.Width;
@@ -112,7 +124,7 @@ public sealed class TimelineChart : ChartBase
             // Loops often run in bursts, so the average spacing would be misleading.
             HidesLoop = Loop is { StartsMs.Count: > 1 } loop && loop.TypicalMs / Span * Bounds.Width < MinLoopSpacing;
         if (change.Property == ProfileProperty || change.Property == ThreadIdProperty) BuildTracks();
-        else if (change.Property == SelectedProperty) Reveal();
+        else if (change.Property == SelectedProperty && IsReselecting?.Invoke() != true) Reveal();
         else if (change.Property == BoundsProperty)
         {
             Arrange();
@@ -138,7 +150,7 @@ public sealed class TimelineChart : ChartBase
         Offset = 0;
         _offsetWhenSized = null;
         Arrange();
-        Reveal();
+        Reveal(keepTime: true);
     }
 
     private void Arrange()
@@ -206,13 +218,14 @@ public sealed class TimelineChart : ChartBase
     }
 
     /// <summary>Moves to the selected call, and zooms in if it's too short to see, unless it was clicked here.</summary>
-    public void Reveal()
+    /// <param name="keepTime">Only scrolls up or down to its row.</param>
+    public void Reveal(bool keepTime = false)
     {
         _revealWhenSized = false;
         if (_picking || Selected?.Call is not { } call || _tracks.Find(t => t.Thread.Id == call.ThreadId) is not { } track) return;
         if (Bounds.Width <= 0 || Viewport <= 0) { _revealWhenSized = true; return; }
         double left = XOf(call.StartMs), right = XOf(call.StartMs + call.DurationMs);
-        if (right - left < MinRevealedWidth || right < 0 || left > Bounds.Width)
+        if (!keepTime && (right - left < MinRevealedWidth || right < 0 || left > Bounds.Width))
         {
             // Leave room around it, to show what ran before and after.
             var span = right - left < MinRevealedWidth ? Math.Min(call.DurationMs * 8, _endMs) : Span;
@@ -239,7 +252,27 @@ public sealed class TimelineChart : ChartBase
 
     private Call? CallAt(Point p) =>
         RowAt(p.Y) is (var track, >= 0 and var lane) && Bounds.Width > 0
-            ? CallLane.At(track.Lanes[lane], TimeAt(p.X), 2 / Bounds.Width * Span) : null;
+            && CallLane.At(track.Lanes[lane], TimeAt(p.X), 2 / Bounds.Width * Span) is { } call
+            // Calls outside the range aren't in the other views.
+            && Range?.ToTime().Includes(call) != false ? call : null;
+
+    private double ClampedTimeAt(double x) => Math.Clamp(TimeAt(x), 0, _endMs);
+
+    /// <summary>Starts a new range, or moves an end of the one there is.</summary>
+    private void PressRuler(double x)
+    {
+        _newRange = null;
+        _rangeAnchor = Range is { } r && Math.Abs(XOf(r.FromMs) - x) <= EdgeWidth ? r.ToMs
+            : Range is { } s && Math.Abs(XOf(s.ToMs) - x) <= EdgeWidth ? s.FromMs : ClampedTimeAt(x);
+    }
+
+    private void ReleaseRuler()
+    {
+        var range = _newRange;
+        (_rangeAnchor, _newRange) = (null, null);
+        InvalidateVisual();
+        Range = range;
+    }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
@@ -264,14 +297,25 @@ public sealed class TimelineChart : ChartBase
             CallOpened?.Invoke(call);
             return;
         }
-        _press = (e.GetPosition(this), From, Offset);
         _dragged = false;
+        if (e.GetPosition(this).Y < RulerHeight && Profile is not null && Bounds.Width > 0) PressRuler(e.GetPosition(this).X);
+        else _press = (e.GetPosition(this), From, Offset);
         e.Pointer.Capture(this);
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        Cursor = _rangeAnchor is not null || _press is null && e.GetPosition(this).Y < RulerHeight ? RangeCursor : null;
+        if (_rangeAnchor is { } anchor)
+        {
+            // Clicking without moving clears the range, except on one of its ends.
+            if (!_dragged && Pointer is { } p && Math.Abs(XOf(anchor) - p.X) <= 3) return;
+            _dragged = true;
+            var time = ClampedTimeAt(e.GetPosition(this).X);
+            if (time != anchor) _newRange = new(Math.Min(anchor, time), Math.Max(anchor, time));
+            return;
+        }
         if (_press is not { } press) return;
         var moved = e.GetPosition(this) - press.At;
         if (!_dragged && Math.Abs(moved.X) <= 3 && Math.Abs(moved.Y) <= 3) return;
@@ -283,6 +327,12 @@ public sealed class TimelineChart : ChartBase
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
+        if (_rangeAnchor is not null)
+        {
+            ReleaseRuler();
+            e.Pointer.Capture(null);
+            return;
+        }
         var clicked = _press is not null && !_dragged;
         _press = null;
         e.Pointer.Capture(null);
@@ -306,6 +356,7 @@ public sealed class TimelineChart : ChartBase
     {
         base.OnPointerCaptureLost(e);
         _press = null;
+        (_rangeAnchor, _newRange) = (null, null);
     }
 
     public override void Render(DrawingContext context)
@@ -333,6 +384,10 @@ public sealed class TimelineChart : ChartBase
             if (Selected?.Call is { } selected && RectOf(selected) is { } rect) DrawBlock(context, profile, selected, rect, "HighlightBrush", "OnHighlightBrush");
             DrawLoop(context);
         }
+        DrawRange(context);
+        if (_rangeAnchor is null && Pointer is { Y: < (int)RulerHeight } hint)
+            DrawTooltip(context, hint + new Vector(0, 34), Range is null ? "Drag to select a range of time" : "Drag to select another range. Click to show all.",
+                Range is null ? "The other views then only show that time." : "To change this one, drag one of its ends.");
         if (_dragged && _press is not null) return;
         if (Pointer is { } pointer && CallAt(pointer) is { } hovered && RectOf(hovered) is { } hoveredRect)
         {
@@ -342,6 +397,22 @@ public sealed class TimelineChart : ChartBase
             var place = function.Module.Length > 0 ? $" in {function.Module}" : "";
             DrawTooltip(context, pointer, name, $"{DurationFormat.Format(hovered.DurationMs)} at {hovered.StartMs / 1000:0.0000} s{place}. Double-click for its histogram.");
         }
+    }
+
+    private void DrawRange(DrawingContext context)
+    {
+        if ((_newRange ?? Range) is not { } range) return;
+        double left = Math.Clamp(XOf(range.FromMs), 0, Bounds.Width), right = Math.Clamp(XOf(range.ToMs), 0, Bounds.Width);
+        using (context.PushOpacity(0.65))
+        {
+            context.FillRectangle(Brush("SurfaceBrush"), new Rect(0, 0, left, Bounds.Height));
+            context.FillRectangle(Brush("SurfaceBrush"), new Rect(right, 0, Bounds.Width - right, Bounds.Height));
+        }
+        if (right <= 0 || left >= Bounds.Width) return;
+        var pen = new Pen(Brush("SeriesBrush"), 1.5);
+        context.FillRectangle(Brush("SeriesBrush"), new Rect(left, RulerHeight - 4, Math.Max(1, right - left), 3));
+        if (XOf(range.FromMs) >= 0) context.DrawLine(pen, new Point(left, 0), new Point(left, Bounds.Height));
+        if (XOf(range.ToMs) <= Bounds.Width) context.DrawLine(pen, new Point(right, 0), new Point(right, Bounds.Height));
     }
 
     private void DrawRuler(DrawingContext context)

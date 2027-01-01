@@ -31,6 +31,11 @@ public sealed record RecordingView
     public int StackRow { get; init; } = -1;
 
     public DurationRange? Timeline { get; init; }
+    public DurationRange? TimelineRange { get; init; }
+    /// <summary>The time range when the function was chosen.</summary>
+    public DurationRange? FunctionTimelineRange { get; init; }
+    /// <summary>The recording it was compared with.</summary>
+    public string? Baseline { get; init; }
     public bool ShowsLoop { get; init; } = true;
     /// <summary>The main loop, if the user chose it. A guess isn't saved, so that a better one can replace it.</summary>
     public SavedFunction? ChosenLoop { get; init; }
@@ -67,7 +72,7 @@ public sealed partial class MainViewModel
             Function = Named(_choice.Function), FunctionThread = _choice.Filter.Thread?.ThreadId, FunctionRecursive = _choice.Filter.Recursive,
             CallThread = _choice.Call?.ThreadId, CallStartMs = _choice.Call?.StartMs, Range = _choice.Range, Zoom = _choice.Zoom,
             HeightShare = HeightShare, StackToggles = [.. _stackToggles], StackRow = SelectedStackRow is { } row ? StackRows.IndexOf(row) : -1,
-            Timeline = TimelineView, ShowsLoop = ShowsLoop, CodeTime = CodeTimeIndex,
+            Timeline = TimelineView, TimelineRange = TimelineRange, FunctionTimelineRange = _choice.Filter.Time, Baseline = BaselinePath, ShowsLoop = ShowsLoop, CodeTime = CodeTimeIndex,
             ChosenLoop = Loop is { } loop && loop != PossibleLoops.FirstOrDefault() ? Named(_profile.Functions[loop.FunctionId]) : null, LoopThread = Loop?.ThreadId ?? 0,
         };
         CaptureWindow?.Invoke(view);
@@ -84,6 +89,16 @@ public sealed partial class MainViewModel
         finally { _sorting = false; }
     }
 
+    /// <summary>Loads the recording that this one was compared with. Nothing is said if it's gone, because the user didn't ask for it now.</summary>
+    private async Task<ProfileComparison?> LoadSavedBaselineAsync(Profile profile, string name)
+    {
+        // A recording that's opened again keeps its current view, which is saved after this.
+        var path = name == _viewName ? BaselinePath : Views.Load<RecordingView>(name)?.Baseline;
+        if (path is null || !File.Exists(path)) return null;
+        try { return await Task.Run(async () => new ProfileComparison(profile, await ProfileLoader.LoadAsync(path, false))); }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { return null; }
+    }
+
     private void RestoreView(Profile profile, RecordingView view)
     {
         FunctionInfo? Find(SavedFunction? saved) => saved is null ? null : profile.Functions.FirstOrDefault(f => f.Name == saved.Name && f.Module == saved.Module);
@@ -92,13 +107,16 @@ public sealed partial class MainViewModel
         _loading = true;
         (IncludeRecursive, SelectedThread, Search, LogScale) = (view.IncludeRecursive, ThreadOf(view.Thread), view.Search, view.LogScale);
         (ShowsLoop, CodeTimeIndex) = (view.ShowsLoop, view.CodeTime);
+        TimelineRange = view.TimelineRange is { } range && range.ToMs > range.FromMs ? range : null;
         _loading = false;
         if (Find(view.Function) is { } function)
             _choice = new Choice(function,
                 profile.CallsByFunction[function.Id].FirstOrDefault(c => c.ThreadId == view.CallThread && c.StartMs == view.CallStartMs), view.Range, view.Zoom)
-                { Filter = (ThreadOf(view.FunctionThread), view.FunctionRecursive) };
+                { Filter = (ThreadOf(view.FunctionThread), view.FunctionRecursive, view.FunctionTimelineRange) };
         // The same as after changing a filter: this selects what was chosen, or says that it's hidden.
         RebuildFunctions();
+        if (TimelineRange is not null) SetSummary(profile, ProfileSummary.Build(profile, TimelineRange.ToTime()));
+        else if (IsComparing) ShowSummary();
 
         if (SelectedFunction is not null)
         {
@@ -106,7 +124,7 @@ public sealed partial class MainViewModel
             try
             {
                 // Selecting the call may have moved the histogram to it.
-                if (_choice.Filter == (SelectedThread, IncludeRecursive)) Zoom = _choice.Zoom;
+                if (_choice.Filter == (SelectedThread, IncludeRecursive, TimelineRange)) Zoom = _choice.Zoom;
                 if (Zoom is not null && view.HeightShare is > 0 and <= 1) HeightShare = view.HeightShare;
             }
             finally { _restoring = false; }

@@ -47,6 +47,23 @@ public sealed record Histogram(
     /// <summary>The most values in any bin of this width, in view or not. Keeps the scale still while moving around.</summary>
     public int TallestBin { get; init; }
 
+    /// <summary>
+    /// How many values of the baseline are in each bin, if two sets are compared. Heights are then shares in percent,
+    /// because one set can have many more values than the other.
+    /// </summary>
+    public int[]? BaselineCounts { get; init; }
+    public int Total { get; init; }
+    public int BaselineTotal { get; init; }
+
+    /// <summary>The height of a bar: a number of values, or a share in percent when comparing.</summary>
+    public double HeightOf(int bin) => BaselineCounts is null ? Counts[bin] : Share(Counts[bin], Total);
+    public double BaselineHeightOf(int bin) => BaselineCounts is null ? 0 : Share(BaselineCounts[bin], BaselineTotal);
+    /// <summary>The highest bar for any bin of this width, in view or not.</summary>
+    public double TallestHeight { get; init; }
+    public double TallestInView => Enumerable.Range(0, Counts.Length).Max(i => Math.Max(HeightOf(i), BaselineHeightOf(i)));
+
+    private static double Share(int count, int total) => total == 0 ? 0 : 100.0 * count / total;
+
     /// <summary>The narrowest bin. The first bin of a linear scale is left out, since it can be cut off at zero.</summary>
     public double BinWidth => IsLog ? Edges[1] - Edges[0] : Edges[^1] - Edges[^2];
 
@@ -60,11 +77,13 @@ public sealed record Histogram(
     /// They're never narrower than it.
     /// </para>
     /// </summary>
-    public static Histogram? Build(
-        IReadOnlyCollection<double> values, int maxBins, bool log, double resolution, (double From, double To)? view = null)
+    /// <param name="baseline">Another set to compare with, or null. The bins cover both.</param>
+    public static Histogram? Build(IReadOnlyCollection<double> values, int maxBins, bool log, double resolution,
+        (double From, double To)? view = null, IReadOnlyCollection<double>? baseline = null)
     {
         if (values.Count == 0) return null;
         double min = values.Min(), max = values.Max();
+        if (baseline is { Count: > 0 }) (min, max) = (Math.Min(min, baseline.Min()), Math.Max(max, baseline.Max()));
         // A log scale can't show zero, so anything shorter than half a sample goes in the first bin.
         var floor = resolution / 2;
         if (log) (min, max) = (Math.Max(min, floor), Math.Max(max, floor));
@@ -89,8 +108,16 @@ public sealed record Histogram(
         var histogram = new Histogram(edges, new int[edges.Length - 1], log, from, to, full[0], full[^1])
         {
             MinSpan = 1.5 * finest,
-            TallestBin = Tallest(width),
+            TallestBin = Tallest(values, width), Total = values.Count,
+            BaselineCounts = baseline is null ? null : new int[edges.Length - 1], BaselineTotal = baseline?.Count ?? 0,
         };
+        histogram = histogram with
+        {
+            TallestHeight = baseline is null ? histogram.TallestBin
+                : Math.Max(Share(histogram.TallestBin, values.Count), baseline.Count == 0 ? 0 : Share(Tallest(baseline, width), baseline.Count)),
+        };
+        foreach (var v in baseline ?? [])
+            if (histogram.BinOf(v) is { } bin) histogram.BaselineCounts![bin]++;
         foreach (var v in values)
             if (histogram.BinOf(v) is { } bin) histogram.Counts[bin]++;
         return histogram;
@@ -104,7 +131,7 @@ public sealed record Histogram(
             return EdgesFrom(first, MinFullBins, fullWidth);
         }
 
-        int Tallest(double width)
+        int Tallest(IReadOnlyCollection<double> values, double width)
         {
             var counts = new Dictionary<long, int>();
             foreach (var v in values)

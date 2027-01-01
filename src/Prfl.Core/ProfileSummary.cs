@@ -9,6 +9,8 @@ public sealed record HotSpot(int Id, double CpuMs, double ElapsedMs, double Shar
 public sealed class ProfileSummary
 {
     public required double LengthMs { get; init; }
+    /// <summary>Samples that could be used. Broken ones aren't counted.</summary>
+    public int SampleCount { get; init; }
     public required bool HasCpuTimes { get; init; }
     public required double CpuMs { get; init; }
     /// <summary>Time in each function itself, without the functions it called. Busiest first.</summary>
@@ -20,8 +22,11 @@ public sealed class ProfileSummary
     public required IReadOnlyList<HotSpot> OwnFunctions { get; init; }
     public required IReadOnlyList<HotSpot> Threads { get; init; }
 
-    public static ProfileSummary Build(Profile profile)
+    /// <param name="range">Only counts this part of the recording.</param>
+    public static ProfileSummary Build(Profile profile, TimeRange? range = null)
     {
+        var part = range ?? TimeRange.All;
+        var sampleCount = 0;
         var functions = new Dictionary<int, (double Cpu, double Elapsed)>();
         var own = new Dictionary<int, (double Cpu, double Elapsed)>();
         var threads = new Dictionary<int, (double Cpu, double Elapsed)>();
@@ -36,8 +41,11 @@ public sealed class ProfileSummary
             var byStack = new Dictionary<int, (double Cpu, double Elapsed)>();
             for (var i = 0; i < times.Length; i++)
             {
-                var elapsed = (i > 0 ? HalfGap(i - 1) : 0) + (i + 1 < times.Length ? HalfGap(i) : 0);
-                Add(byStack, indexes[i], samples.CpuDeltasMs?[i] ?? 0, elapsed);
+                var elapsed = part.Overlap(times[i] - (i > 0 ? HalfGap(i - 1) : 0), times[i] + (i + 1 < times.Length ? HalfGap(i) : 0));
+                var isInside = part.Contains(times[i]);
+                if (isInside) sampleCount++;
+                else if (elapsed <= 0) continue;
+                Add(byStack, indexes[i], isInside ? samples.CpuDeltasMs?[i] ?? 0 : 0, elapsed);
             }
             foreach (var (index, (cpu, elapsed)) in byStack)
             {
@@ -64,7 +72,7 @@ public sealed class ProfileSummary
         var hasCpu = total.Cpu > 0;
         return new ProfileSummary
         {
-            LengthMs = length, HasCpuTimes = hasCpu, CpuMs = total.Cpu,
+            LengthMs = Math.Min(length, part.ToMs) - Math.Max(0, part.FromMs), SampleCount = sampleCount, HasCpuTimes = hasCpu, CpuMs = total.Cpu,
             Functions = Rank(functions), OwnFunctions = Rank(own), Threads = Rank(threads),
         };
 

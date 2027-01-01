@@ -7,17 +7,23 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Prfl.App;
 
-public sealed record FunctionRow(FunctionInfo Function, int Calls, double TotalMs, double MaxMs)
+/// <param name="TotalMs">Time in the selected range. The average and maximum use the full duration of each call.</param>
+/// <param name="Change">The difference with another recording, or null if there's none to compare with.</param>
+public sealed record FunctionRow(FunctionInfo Function, int Calls, double TotalMs, double AverageMs, double MaxMs, FunctionChange? Change = null)
 {
     public string Name => Function.Name;
     public string Module => Function.Module;
-    public double AverageMs => TotalMs / Calls;
     public string Total => DurationFormat.Format(TotalMs);
     public string Average => DurationFormat.Format(AverageMs);
     public string Max => DurationFormat.Format(MaxMs);
+    public double ChangeShare => Change?.Relative(AverageMs) ?? 0;
+    public string ChangeText => Change is null ? "" : MainViewModel.ShowChange(ChangeShare);
+    public double DifferenceMs => Change is { IsNew: false } c ? c.DifferenceMs : -1;
+    public string AverageBefore => Change is { IsNew: false } c ? DurationFormat.Format(c.AverageMs) : "–";
+    public string Difference => Change is { IsNew: false } c ? DurationFormat.Format(c.DifferenceMs) : "";
 }
 
-public sealed class CallRow(Call call, string thread)
+public sealed class CallRow(Call call, string thread, bool isPartial = false)
 {
     public Call Call => call;
     public double StartMs => call.StartMs;
@@ -31,6 +37,7 @@ public sealed class CallRow(Call call, string thread)
     public string Note => (call.IsTruncated, call.IsRecursive) switch
     {
         (true, _) => "Cut off by recording",
+        _ when isPartial => "Partly outside range",
         (_, true) => "Recursive",
         _ => "",
     };
@@ -63,11 +70,13 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
     private sealed record Choice(FunctionInfo? Function = null, Call? Call = null, DurationRange? Range = null, DurationRange? Zoom = null)
     {
         // A range or zoom only makes sense for the calls it was chosen from.
-        public (ThreadChoice? Thread, bool Recursive) Filter { get; init; }
+        public (ThreadChoice? Thread, bool Recursive, DurationRange? Time) Filter { get; init; }
     }
 
     private Choice _choice = new();
     private bool _restoring;
+    /// <summary>The lists are being rebuilt, and what was selected is being selected again.</summary>
+    public bool IsReselecting => _restoring;
 
     [ObservableProperty] private string _title = "prfl";
     [ObservableProperty] private string _status = "No recording open.";
@@ -125,8 +134,8 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
     public bool HasProfile => _profile is not null;
     /// <summary>Another recording can be looked at in the meantime, but without one there's nothing to show.</summary>
     public bool ShowsWorkspace => Live is not { FillsWindow: true };
-    public string StatCount => Stats is { } s ? s.Count.ToString("N0") : "–";
-    public string StatTotal => Show(s => s.Total);
+    public string StatCount => Stats is { } s ? s.Count.ToString("N0") : HasFunction ? "0" : "–";
+    public string StatTotal => Stats is null ? "–" : DurationFormat.Format(Calls.Sum(c => TimeInRange(c.Call)));
     public string StatMean => Show(s => s.Mean);
     public string StatMedian => Show(s => s.Median);
     public string StatP90 => Show(s => s.P90);
@@ -192,10 +201,12 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
             var profile = await ProfileLoader.LoadAsync(path, isNewRecording || saveSystemNames);
             var (loops, summary) = await Task.Run(() => (LoopFinder.Find(profile), ProfileSummary.Build(profile)));
             var name = await Task.Run(() => SavedViews.NameFor(path));
+            var baseline = await LoadSavedBaselineAsync(profile, name);
             // This may be the recording that's already open.
             SaveView();
             SetProfile(profile, loops, summary);
             _viewName = name;
+            if (baseline is not null) SetBaseline(baseline);
             if (Views.Load<RecordingView>(name) is { } view) RestoreView(profile, view);
             // Make room for a recording that was opened while making another.
             if (!isNewRecording && Live is { FillsWindow: true } live)
@@ -235,9 +246,11 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
             .. profile.Threads.OrderByDescending(t => t.SampleCount).Select(t => new ThreadChoice(t.Display, t.Id))];
         SelectedThread = Threads[0];
         Search = "";
+        TimelineRange = null;
         _loading = false;
         // Nothing is selected yet, so the histogram would be empty.
         TimelineView = null;
+        SetBaseline(null);
         PossibleLoops = loops;
         Loop = loops.FirstOrDefault();
         SetSummary(profile, summary);
@@ -253,6 +266,7 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
     private void SetPath(string path)
     {
         _path = path;
+        OnPropertyChanged(nameof(OwnName));
         Title = $"{Path.GetFileName(path)} – prfl";
     }
 
@@ -285,24 +299,17 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
         $"{p.SampleCount:N0} samples, {p.Threads.Count:N0} {(p.Threads.Count == 1 ? "thread" : "threads")}, one sample every {DurationFormat.Format(p.IntervalMs)}";
 
     private bool Includes(Call c) =>
-        (SelectedThread?.ThreadId is not { } thread || c.ThreadId == thread) && (IncludeRecursive || !c.IsRecursive);
+        (SelectedThread?.ThreadId is not { } thread || c.ThreadId == thread) && (IncludeRecursive || !c.IsRecursive)
+        && (TimelineRange is not { } range || range.ToTime().Includes(c));
 
     private void RebuildFunctions()
     {
         if (_profile is null || _loading) return;
         _allFunctions = [];
+        var baselineCalls = BaselineCalls();
         foreach (var function in _profile.Functions)
         {
-            var count = 0;
-            double total = 0, max = 0;
-            foreach (var c in _profile.CallsByFunction[function.Id])
-            {
-                if (!Includes(c)) continue;
-                count++;
-                total += c.DurationMs;
-                max = Math.Max(max, c.DurationMs);
-            }
-            if (count > 0) _allFunctions.Add(new FunctionRow(function, count, total, max));
+            if (RowOf(function, _profile.CallsByFunction[function.Id].Where(Includes), baselineCalls) is { } row) _allFunctions.Add(row);
         }
         _allFunctions.Sort((a, b) => b.TotalMs.CompareTo(a.TotalMs));
         _restoring = true;
@@ -311,7 +318,7 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
             FilterFunctions(_choice.Function?.Id);
             if (SelectedFunction is not null)
             {
-                if (_choice.Filter == (SelectedThread, IncludeRecursive)) (Zoom, Range) = (_choice.Zoom, _choice.Range);
+                if (_choice.Filter == (SelectedThread, IncludeRecursive, TimelineRange)) (Zoom, Range) = (_choice.Zoom, _choice.Range);
                 if (_choice.Call is { } call) SelectedCall = Calls.FirstOrDefault(c => c.Call == call);
             }
         }
@@ -319,17 +326,39 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
         NotifyHidden();
     }
 
-    /// <summary>The name of the chosen function, if it has no calls in the selected thread.</summary>
+    private FunctionRow? RowOf(FunctionInfo function, IEnumerable<Call> calls, Func<FunctionInfo, double[]>? baselineCalls)
+    {
+        var durations = new List<double>();
+        double total = 0;
+        foreach (var c in calls)
+        {
+            durations.Add(c.DurationMs);
+            total += TimeInRange(c);
+        }
+        if (durations.Count == 0) return null;
+        FunctionChange? change = null;
+        if (baselineCalls?.Invoke(function) is { } before)
+            change = new FunctionChange(before, before.Length == 0 ? 0 : before.Average(), ProfileComparison.Difference(durations, before));
+        return new FunctionRow(function, durations.Count, total, durations.Average(), durations.Max(), change);
+    }
+
+    /// <summary>The name of the chosen function, if it has no calls in the selected thread and time range.</summary>
     public string? HiddenFunction => SelectedFunction is null ? _choice.Function?.Name : null;
     public bool ShowsSelectHint => !HasFunction && HiddenFunction is null;
 
-    /// <summary>Returns to the thread where the hidden function was chosen.</summary>
+    public string HiddenReason => " has no calls in this " + (TimelineRange is null ? "thread" : SelectedThread?.ThreadId is null ? "time range" : "thread and time range");
+
+    /// <summary>Returns to the thread where the hidden function was chosen, and shows the whole recording if the time range hides it.</summary>
     [RelayCommand]
-    private void SwitchBack() => SelectedThread = _choice.Filter.Thread;
+    private void SwitchBack()
+    {
+        SelectedThread = _choice.Filter.Thread;
+        if (HiddenFunction is not null) TimelineRange = null;
+    }
 
     private void Remember(Choice choice)
     {
-        if (!_restoring) _choice = choice with { Filter = (SelectedThread, IncludeRecursive) };
+        if (!_restoring) _choice = choice with { Filter = (SelectedThread, IncludeRecursive, TimelineRange) };
     }
 
     private void FilterFunctions(int? selectedId)
@@ -350,8 +379,10 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
         var calls = new List<CallRow>();
         if (_profile is not null && SelectedFunction is { } f)
             foreach (var c in _profile.CallsByFunction[f.Function.Id])
-                if (Includes(c)) calls.Add(new CallRow(c, _profile.Threads[c.ThreadId].Display));
+                if (Includes(c)) calls.Add(new CallRow(c, _profile.Threads[c.ThreadId].Display, TimeInRange(c) < c.DurationMs - 1e-6));
         _durations = [.. calls.Select(c => c.DurationMs)];
+        _baselineDurations = SelectedFunction?.Change?.Baseline;
+        OnPropertyChanged(nameof(CompareNote));
         AllCalls = calls;
         Hint = BuildHint();
         Zoom = null;
@@ -360,21 +391,27 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
         ApplyRange();
     }
 
+    /// <summary>The time between samples. When comparing, the longest, because both recordings share their bars.</summary>
+    private double ResolutionMs => Math.Max(_profile!.IntervalMs, _comparison?.Baseline.IntervalMs ?? 0);
+
     private void RebuildHistogram()
     {
         Histogram = _profile is null ? null
-            : Histogram.Build(_durations, MaxBins, LogScale, _profile.IntervalMs, Zoom is { } z ? (z.FromMs, z.ToMs) : null);
-        ZoomNote = Histogram is { IsZoomed: true } h && h.BinWidth < 0.999 * _profile!.IntervalMs
-            ? $"Bars are narrower than the time between samples ({DurationFormat.Format(_profile.IntervalMs)}), so small differences between them aren't reliable."
+            : Histogram.Build(_durations, MaxBins, LogScale, ResolutionMs, Zoom is { } z ? (z.FromMs, z.ToMs) : null, _baselineDurations);
+        ZoomNote = Histogram is { IsZoomed: true } h && h.BinWidth < 0.999 * ResolutionMs
+            ? $"Bars are narrower than the time between samples ({DurationFormat.Format(ResolutionMs)}), so small differences between them aren't reliable."
             : null;
     }
 
     private void ApplyRange()
     {
         Calls = Range is { } r ? [.. AllCalls.Where(c => r.Contains(c.DurationMs))] : AllCalls;
+        _baselineStats = _baselineDurations is { } before ? DurationStats.From(before.Where(d => Range?.Contains(d) != false)) : null;
         Stats = DurationStats.From(Calls.Select(c => c.DurationMs));
         if (SelectedCall is not null && !Calls.Contains(SelectedCall)) SelectedCall = null;
         OnPropertyChanged(nameof(RangeText));
+        OnPropertyChanged(nameof(StatItems));
+        OnPropertyChanged(nameof(StatTotal));
         RebuildStack();
     }
 
@@ -406,6 +443,7 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
     private void NotifyHidden()
     {
         OnPropertyChanged(nameof(HiddenFunction));
+        OnPropertyChanged(nameof(HiddenReason));
         OnPropertyChanged(nameof(ShowsSelectHint));
     }
 
@@ -544,7 +582,7 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
     private void ResetZoom() => Zoom = null;
 
     /// <summary>The height of the tallest bar in view, compared to the tallest of all.</summary>
-    private double FittingShare => Histogram is { } h && h.Counts.Max() is > 0 and var tallest ? (double)tallest / h.TallestBin : 1;
+    private double FittingShare => Histogram is { } h && h.TallestInView is > 0 and var tallest ? tallest / h.TallestHeight : 1;
     private bool IsFitted => HeightShare < 1 && Math.Abs(HeightShare - FittingShare) < 1e-9;
     public string HeightText => IsFitted ? "Full height" : "Fit height";
     private bool CanFitHeight => HeightShare < 1 || FittingShare < 1;
@@ -598,10 +636,17 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
 
     public static string ToCsv(IEnumerable<FunctionRow> functions)
     {
-        var csv = new StringBuilder("function,module,calls,total_ms,average_ms,longest_ms\n");
-        foreach (var f in functions)
+        var rows = functions.ToList();
+        var compares = rows.Exists(f => f.Change is not null);
+        var csv = new StringBuilder("function,module,calls,total_ms,average_ms,longest_ms" + (compares ? ",baseline_calls,baseline_average_ms,difference_ms" : "") + "\n");
+        foreach (var f in rows)
+        {
             csv.Append(CultureInfo.InvariantCulture,
-                $"{Quote(f.Name)},{Quote(f.Module)},{f.Calls},{f.TotalMs:0.####},{f.AverageMs:0.####},{f.MaxMs:0.####}\n");
+                $"{Quote(f.Name)},{Quote(f.Module)},{f.Calls},{f.TotalMs:0.####},{f.AverageMs:0.####},{f.MaxMs:0.####}");
+            if (f.Change is { IsNew: false } c) csv.Append(CultureInfo.InvariantCulture, $",{c.Baseline.Length},{c.AverageMs:0.####},{c.DifferenceMs:0.####}");
+            else if (compares) csv.Append(",0,,");
+            csv.Append('\n');
+        }
         return csv.ToString();
     }
 

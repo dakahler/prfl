@@ -394,7 +394,54 @@ public class UiTests
         window.MouseUp(At(0.5), MouseButton.Left);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(5, vm.Calls.Count);
+
+        // A range without any calls would leave all other views empty.
+        window.MouseDown(At(0.5), MouseButton.Left);
+        window.MouseMove(At(0.6));
+        window.MouseUp(At(0.6), MouseButton.Left);
+        Assert.Null(vm.Range);
+        Assert.Equal(5, vm.Calls.Count);
         return Task.CompletedTask;
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Dragging_moves_the_histogram_when_zoomed_in(bool compare) => InApp(async window =>
+    {
+        var vm = window.ViewModel;
+        if (compare) await vm.CompareAsync(vm.Profile!.Path);
+        Pick(window, "work");
+        vm.Zoom = new(4, 10);
+        await Settle();
+        var chart = window.GetVisualDescendants().OfType<HistogramChart>().Single();
+        var width = chart.Bounds.Width - 80;
+        void Drag(double from, double to, double y)
+        {
+            Point At(double x) => chart.TranslatePoint(new Point(64 + x * width, y), window)!.Value;
+            window.MouseDown(At(from), MouseButton.Left);
+            window.MouseMove(At((from + to) / 2));
+            window.MouseMove(At(to));
+            window.MouseUp(At(to), MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+        }
+        Drag(0.8, 0.3, 60);
+        Assert.Equal((7, 13), (Math.Round(vm.Zoom!.FromMs, 6), Math.Round(vm.Zoom.ToMs, 6)));
+        Assert.Null(vm.Range);
+        Assert.Equal(5, vm.Calls.Count);
+        // It stops at the end.
+        Drag(0.1, 0.9, 60);
+        Drag(0.2, 0.95, 60); // Not from the same place, which would be a double-click.
+        Assert.Equal(6, vm.Zoom.ToMs - vm.Zoom.FromMs, 6);
+        Assert.True(vm.Histogram!.IsInView(2));
+
+        // Dragging along the axis selects, and doesn't move.
+        var view = vm.Zoom;
+        Drag(0, 0.5, chart.Bounds.Height - 8);
+        Assert.Equal(view, vm.Zoom);
+        Assert.Equal(4, vm.Calls.Count);
+        Assert.Equal(compare ? "was 4" : null, vm.StatItems[0].Before);
+        SaveScreenshot(window, $"drag-axis-{compare}.png");
     });
 
     [Fact]
@@ -475,6 +522,8 @@ public class UiTests
         var folder = Directory.CreateTempSubdirectory();
         var views = Path.Combine(folder.FullName, "views");
         var path = WriteDeepProfile(folder.FullName);
+        var other = Path.Combine(folder.FullName, "other.prfl");
+        File.Copy(path, other);
         MainWindow Show()
         {
             var window = new MainWindow(null, null, new Prfl.Core.SavedViews(views));
@@ -493,6 +542,8 @@ public class UiTests
             Get<Grid>("Workspace").ColumnDefinitions[0].Width = new GridLength(14, GridUnitType.Star);
             vm.SelectedThread = vm.Threads.Single(t => t.ThreadId == 1);
             vm.IncludeRecursive = true;
+            vm.TimelineRange = new(2, 1000);
+            await vm.CompareAsync(other);
             vm.Search = "f5";
             Pick(window, "f59");
             vm.LogScale = true;
@@ -518,11 +569,12 @@ public class UiTests
                 vm.SelectedCall?.Call.StartMs, vm.Zoom, vm.Range, vm.HeightShare, string.Join(',', vm.StackRows.Select(r => r.IsExpanded)), vm.ShowsLoop, vm.SelectedStackRow?.Name,
                 vm.CodeTimeIndex, vm.TimelineView, Get<TimelineChart>("Timeline").RestorableOffset, string.Join(',', vm.Functions.Select(f => f.Name)),
                 Get<DataGrid>("FunctionGrid").CollectionView.SortDescriptions.Single().Direction, Get<DataGrid>("CallGrid").CollectionView.SortDescriptions.Single().PropertyPath,
-                window.ClientSize.Width, Get<Grid>("Workspace").ColumnDefinitions[0].Width.Value, vm.LoopText];
+                window.ClientSize.Width, Get<Grid>("Workspace").ColumnDefinitions[0].Width.Value, vm.LoopText, vm.TimelineRange, vm.BaselinePath, vm.Calls.Count];
             var before = State();
             Assert.Equal("f59", vm.LoopText);
             Assert.Equal((123.0, 1111.0, 0.5), (before[15], before[19], before[9]));
             Assert.NotNull(before[6]);
+            Assert.Equal((new DurationRange(2, 1000), other), (before[22], before[23]));
             Assert.Contains(vm.StackRows, r => r.HasChildren && !r.IsExpanded);
             SaveScreenshot(window, $"view-before-{tab}.png");
             window.Close();
@@ -535,6 +587,7 @@ public class UiTests
             await vm.OpenAsync(WriteProfile(folder.FullName));
             await Settle();
             Assert.Equal((MainViewModel.TimelineTab, "", null, null), (vm.ViewIndex, vm.Search, vm.SelectedFunction, vm.Zoom));
+            Assert.Equal((null, null), (vm.TimelineRange, vm.BaselinePath));
             await vm.OpenAsync(moved);
             await Settle();
             SaveScreenshot(window, $"view-after-{tab}.png");
@@ -753,6 +806,237 @@ public class UiTests
         Assert.Null(vm.TimelineView);
         return Task.CompletedTask;
     });
+
+    private static T Find<T>(Window window, string name) where T : Control => window.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
+
+    private static void Click(Window window, string button)
+    {
+        var target = Find<Button>(window, button);
+        Assert.True(target.IsEffectivelyVisible && target.IsEffectivelyEnabled, button);
+        var point = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [Fact]
+    public Task A_time_range_limits_all_views() => InApp(window =>
+    {
+        // "work" runs from 0.5 to 2.5, from 4.5 to 6.5, from 8.5 to 10.5, from 12.5 to 14.5 and from 16.5 to 36.5.
+        var vm = window.ViewModel;
+        var chart = window.GetVisualDescendants().OfType<TimelineChart>().Single();
+        Point At(double ms, double y = 10) => chart.TranslatePoint(new Point(
+            (ms - (vm.TimelineView?.FromMs ?? 0)) / (vm.TimelineView is { } v ? v.ToMs - v.FromMs : 38) * chart.Bounds.Width, y), window)!.Value;
+        void Drag(double from, double to)
+        {
+            window.MouseDown(At(from), MouseButton.Left);
+            window.MouseMove(At((from + to) / 2));
+            window.MouseMove(At(to));
+            window.MouseUp(At(to), MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+        }
+        vm.SelectedFunction = vm.Functions.Single(f => f.Name == "work");
+        vm.SelectedCall = vm.Calls[3];
+        vm.TimelineView = null;
+        Drag(21.5, 9.5);
+        Assert.Equal((9.5, 21.5), (Math.Round(vm.TimelineRange!.FromMs, 6), Math.Round(vm.TimelineRange.ToMs, 6)));
+        Assert.Null(vm.TimelineView); // The timeline didn't move.
+        SaveScreenshot(window, "range.png");
+
+        // Calls keep their durations, and added up times only count the range: 1 + 2 + 5.
+        Assert.Equal([2.0, 2, 20], vm.Calls.Select(c => c.DurationMs));
+        Assert.Equal(["Partly outside range", "", "Partly outside range"], vm.Calls.Select(c => c.Note));
+        Assert.Equal(12.5, vm.SelectedCall?.StartMs);
+        Assert.Equal((3, 8.0, 8.0, "8.00 ms"), (vm.SelectedFunction!.Calls, Math.Round(vm.SelectedFunction.TotalMs, 6), vm.SelectedFunction.AverageMs, vm.StatTotal));
+        Assert.Equal(3, vm.Histogram!.Counts.Sum());
+        vm.SelectedCall = null;
+        Assert.Equal("8.00 ms", vm.StackRows.Single(r => r.IsTarget).Total);
+        Assert.Equal("12.0 ms", vm.SummaryFacts.Single(f => f.Label == "Length").Value);
+        Assert.Equal("12", vm.SummaryFacts.Single(f => f.Label == "Samples").Value);
+
+        // Calls outside the range can't be clicked.
+        window.MouseDown(At(5.5, 22 + 20 + 27), MouseButton.Left);
+        window.MouseUp(At(5.5, 22 + 20 + 27), MouseButton.Left);
+        Assert.Null(vm.SelectedCall);
+        window.MouseDown(At(13.5, 22 + 20 + 27), MouseButton.Left);
+        window.MouseUp(At(13.5, 22 + 20 + 27), MouseButton.Left);
+        Assert.Equal(12.5, vm.SelectedCall?.StartMs);
+
+        // An end can be moved. A click on the time scale shows everything again.
+        Drag(vm.TimelineRange.FromMs, 11.5);
+        Assert.Equal((11.5, 21.5), (Math.Round(vm.TimelineRange!.FromMs, 6), Math.Round(vm.TimelineRange.ToMs, 6)));
+        Assert.Equal(2, vm.Calls.Count);
+        window.MouseDown(At(15), MouseButton.Left);
+        window.MouseUp(At(15), MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Null(vm.TimelineRange);
+        Assert.Equal(5, vm.Calls.Count);
+
+        // Zooming in offers the same. A function that isn't in the range is remembered.
+        vm.TimelineView = new(3, 4);
+        Dispatcher.UIThread.RunJobs();
+        Click(window, "LimitButton");
+        Assert.Equal(vm.TimelineView, vm.TimelineRange);
+        Assert.Equal(("work", " has no calls in this time range"), (vm.HiddenFunction, vm.HiddenReason));
+        vm.ViewIndex = MainViewModel.HistogramTab;
+        SaveScreenshot(window, "range-hidden.png");
+        vm.SwitchBackCommand.Execute(null);
+        Assert.Null(vm.TimelineRange);
+        Assert.Equal(("work", 12.5), (vm.SelectedFunction?.Name, vm.SelectedCall?.StartMs));
+        vm.TimelineRange = new(0, 8);
+        Dispatcher.UIThread.RunJobs();
+        Click(window, "ClearRangeButton");
+        Assert.Null(vm.TimelineRange);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task A_recording_can_be_compared_with_another() => InApp(async window =>
+    {
+        var vm = window.ViewModel;
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var baseline = Path.Combine(folder.FullName, "before.prfl");
+            File.Move(WriteProfile(folder.FullName, [2, 2, 2, 2, 2, 2, 5, 5, 5, 5]), baseline);
+            Pick(window, "work");
+            vm.Zoom = new(1, 9);
+            await vm.CompareAsync(baseline);
+            await Settle();
+            Assert.Null(vm.Error);
+            Assert.Equal(("work", new DurationRange(1, 9), "before"), (vm.SelectedFunction?.Name, vm.Zoom, vm.BaselineName));
+            vm.Zoom = null;
+            Assert.Equal((5, 10), (vm.Histogram!.Counts.Sum(), vm.Histogram.BaselineCounts!.Sum()));
+            Assert.Equal(new StatItem("Average", "5.60 ms", "was 3.20 ms (+75.0%)", null), vm.StatItems.Single(s => s.Label == "Average"));
+            Assert.Equal("was 10", vm.StatItems[0].Before);
+            Assert.Equal(("+75.0%", "3.60 ms"), (vm.SelectedFunction!.ChangeText, vm.SelectedFunction.Difference));
+            Assert.Equal("−2.6%", vm.Functions.Single(f => f.Name == "other").ChangeText);
+            var grid = Find<DataGrid>(window, "FunctionGrid");
+            Assert.Equal(["Function", "Calls", "Total", "Average", "Change", "Difference"], grid.Columns.Where(c => c.IsVisible).Select(c => (string)c.Header));
+            SaveScreenshot(window, "compare-small.png");
+
+            // The summary compares too. "main" has only one call, which says little.
+            vm.ViewIndex = MainViewModel.SummaryTab;
+            await Settle();
+            Assert.Equal(("38.0 ms", "was 52.0 ms"), vm.SummaryFacts.Single(f => f.Label == "Length") is var length ? (length.Value, length.Before) : default);
+            Assert.All(vm.SummaryFacts.Where(f => f.Label is "Sampling" or "Program"), f => Assert.Null(f.Before));
+            Assert.Equal(["work", "other"], vm.ChangedFunctions.Select(f => f.Name));
+            Assert.Equal(("3.20 ms", "+75.0%"), (vm.ChangedFunctions[0].AverageBefore, vm.ChangedFunctions[0].ChangeText));
+            Assert.Equal(32 / 52.0, vm.HotSpots.Single(h => h.Name == "work").ShareBefore!.Value, 6);
+            Assert.Equal("100.0%", Assert.Single(vm.BusyThreads).BeforeText);
+            Assert.True(Find<StackPanel>(window, "ChangedList").IsEffectivelyVisible);
+            SaveScreenshot(window, "summary-small.png");
+            vm.OpenFromSummary(vm.ChangedFunctions[1].Function.Id);
+            Assert.Equal(("other", true), (vm.SelectedFunction?.Name, vm.ShowsHistogram));
+            Pick(window, "work");
+
+            // Choosing durations applies to both.
+            vm.Range = new(4, 30);
+            Assert.Equal("was 4", vm.StatItems[0].Before);
+            vm.Range = null;
+
+            vm.FitHeightCommand.Execute(null);
+            grid.Columns[^1].Sort(System.ComponentModel.ListSortDirection.Descending);
+            await Settle();
+            Assert.Contains("baseline_average_ms", MainViewModel.ToCsv(vm.Functions));
+            var open = vm.Profile!.Path;
+            await vm.SwapAsync();
+            await Settle();
+            Assert.Equal((baseline, open, "work"), (vm.Profile!.Path, vm.BaselinePath, vm.SelectedFunction?.Name));
+            Assert.Equal("−42.9%", vm.SelectedFunction!.ChangeText);
+
+            grid.Columns[^1].Sort(System.ComponentModel.ListSortDirection.Descending);
+            await Settle();
+            Click(window, "StopComparingButton");
+            Assert.False(vm.IsComparing);
+            Assert.Null(vm.Histogram!.BaselineCounts);
+            Assert.Null(vm.StatItems[0].Before);
+            Assert.Empty(vm.ChangedFunctions);
+            Assert.All(vm.SummaryFacts, f => Assert.Null(f.Before));
+            Assert.All(vm.HotSpots, h => Assert.False(h.HasBefore));
+            Assert.Empty(grid.CollectionView.SortDescriptions);
+
+            await vm.CompareAsync(Path.Combine(folder.FullName, "gone.prfl"));
+            Assert.Equal("Couldn't open gone.prfl. It was moved or deleted.", vm.Error);
+            Assert.False(vm.IsComparing || vm.IsBusy);
+        }
+        finally { folder.Delete(true); }
+    });
+
+    [Fact]
+    public Task Changing_a_filter_leaves_the_timeline_where_it_is() => InApp(async window =>
+    {
+        var vm = window.ViewModel;
+        vm.SelectedFunction = vm.Functions.Single(f => f.Name == "D_RunFrame");
+        vm.SelectedCall = vm.Calls[10];
+        await Settle();
+        // Zoomed out so far that choosing this call would zoom in to it.
+        var start = vm.SelectedCall!.StartMs;
+        var view = vm.TimelineView = new(start - 500, start + 1500);
+        var timeline = Find<TimelineChart>(window, "Timeline");
+        var offset = timeline.Offset;
+        async Task Check(string what)
+        {
+            await Settle();
+            Assert.True(view == vm.TimelineView, what);
+            Assert.Equal(start, vm.SelectedCall?.StartMs);
+        }
+        vm.TimelineRange = new(start - 100, start + 200);
+        await Check("selecting a range");
+        Click(window, "ClearRangeButton");
+        await Check("clearing the range");
+        vm.IncludeRecursive = true;
+        await Check("recursive calls");
+        await vm.CompareAsync(DoomTests.RecordingPath);
+        await Check("comparing");
+        Click(window, "StopComparingButton");
+        await Check("no longer comparing");
+        Assert.Equal(offset, timeline.Offset);
+        vm.SelectedThread = vm.Threads.Single(t => t.ThreadId == vm.SelectedCall!.Call.ThreadId);
+        await Check("another thread filter");
+
+        // Choosing another call still goes there.
+        vm.SelectedCall = vm.Calls[500];
+        Assert.NotEqual(view, vm.TimelineView);
+    }, DoomTests.RecordingPath);
+
+    /// <summary>Draws the comparison of two real recordings, given in PRFL_COMPARE with a colon in between.</summary>
+    [Fact]
+    public async Task Real_recordings_can_be_compared()
+    {
+        var paths = Environment.GetEnvironmentVariable("PRFL_COMPARE")?.Split(':');
+        Assert.SkipWhen(paths is null, "Needs PRFL_COMPARE.");
+        await InApp(async window =>
+        {
+            var vm = window.ViewModel;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            await vm.CompareAsync(paths![1]);
+            TestContext.Current.SendDiagnosticMessage($"Compared in {clock.ElapsedMilliseconds} ms");
+            Console.WriteLine($"Compared in {clock.ElapsedMilliseconds} ms");
+            Pick(window, "D_RunFrame");
+            await Settle();
+            SaveScreenshot(window, "compare.png");
+            vm.ViewIndex = MainViewModel.SummaryTab;
+            SaveScreenshot(window, "compare-summary.png");
+            vm.ViewIndex = MainViewModel.HistogramTab;
+            Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
+            clock.Restart();
+            vm.TimelineRange = new(5000, 9000);
+            Console.WriteLine($"Range in {clock.ElapsedMilliseconds} ms");
+            await Settle();
+            SaveScreenshot(window, "compare-dark.png");
+            vm.ViewIndex = MainViewModel.TimelineTab;
+            SaveScreenshot(window, "range-dark.png");
+            Application.Current.RequestedThemeVariant = ThemeVariant.Light;
+            window.Width = window.MinWidth;
+            await Settle();
+            SaveScreenshot(window, "range-narrow.png");
+            vm.ViewIndex = MainViewModel.HistogramTab;
+            SaveScreenshot(window, "compare-narrow.png");
+            vm.ViewIndex = MainViewModel.SummaryTab;
+            SaveScreenshot(window, "range-summary.png");
+        }, paths![0]);
+    }
 
     [Fact]
     public Task The_main_loop_is_marked_and_can_be_changed() => InApp(async window =>

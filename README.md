@@ -107,7 +107,7 @@ prfl needs the time and stack of every sample to work out how long calls took. V
 
 ## Read the summary
 
-The **Summary** tab shows basic facts about the recording, its busiest threads and its hot spots. Click a hot spot to see its histogram. The summary always covers all threads.
+The **Summary** tab shows basic facts about the recording, its busiest threads and its hot spots. Click a hot spot to see its histogram. The summary always covers all threads, but only the [time range](#look-at-part-of-a-recording) you've selected.
 
 - **Hot spots in your program** counts library code toward the function of yours that called it.
 - **Hot spots in all code** counts only the time in each function itself.
@@ -125,6 +125,15 @@ A new recording opens in the **Timeline** tab. It shows every call as a block, w
 
 When zoomed out, calls narrower than a pixel share one block.
 
+### Look at part of a recording
+
+Drag along the time scale at the top of the timeline to select a range of time. All views then only show that part: the list of functions, the histogram, the calls, the call stack, the code and the summary. Or zoom in and choose **Show only this time**.
+
+- **Change it:** drag one of its ends, or drag somewhere else to select another.
+- **Show everything again:** click the time scale, or the **×** next to the range at the top right, which you can see from every tab.
+
+Calls that ran partly in the range are included and marked. They keep their full duration, so the histogram never shows durations that didn't happen. Times that are added up, such as totals and the call stack, only count what's in the range.
+
 ### Main loop
 
 Dotted lines mark each turn of the program's main loop, such as a frame in a game. They appear once you've zoomed in far enough to tell them apart.
@@ -133,12 +142,23 @@ prfl guesses the loop by looking for a call that runs for much of the recording 
 
 ## Explore the histogram
 
-- **Zoom:** scroll or pinch. Double-click a bar to zoom to it. Scroll sideways, or hold Shift and scroll, to move.
+- **Zoom:** scroll or pinch. Double-click a bar to zoom to it. When zoomed in, drag to move. You can also scroll sideways, or hold Shift and scroll.
 - **Bar width:** zooming keeps the same bars, at the same height. If the durations cover a wide range, each bar splits in half as you zoom in, until bars are as wide as the time between samples. They never get narrower than that, because finer detail would only be an effect of sampling.
 - **Fit height:** makes the bars in view as tall as possible, which helps with rare slow calls next to many quick ones. The height then stays put until you click again or reset the zoom.
 - **See single calls:** when there's enough room, each bar is divided into one block per call. Zoom in if a bar has many calls. Click a block to select that call in the list and the chart below. Selecting a call there that's out of view moves the histogram to it, zooming out if needed to show other calls around it.
 - **Scale:** choose **Logarithmic** to spread out short calls when a few calls are much longer than the rest.
-- **Filter:** click a bar to show only its calls in the other chart, the list and the call stack, or drag across several bars. Click the bar again, or an empty space, to show all calls.
+- **Filter:** click a bar to show only its calls in the other chart, the list and the call stack, or drag along the axis to choose a range. When everything is in view, you can also drag across the bars. Click the bar again, or an empty space, to show all calls.
+
+## Compare two recordings
+
+To see what a change did, open the newer recording, choose **Compare with** at the top right and pick the older one, the baseline. Select a function to see both of its histograms in one chart: bars for the open recording, and an outline for the baseline. The numbers above the chart show what they were and how much they changed.
+
+- **Heights are percentages of all calls**, because one recording can have many more calls than the other.
+- **Find what changed:** the list of functions gets two columns. **Change** is the change of the average. **Difference** is how far apart the two histograms are: how much the calls would have to change, on average, to turn one into the other. It also finds functions where some calls got slower and others faster, so that the average stayed the same. Click a column to sort by it.
+- **Start from the summary:** the **Summary** tab lists the functions of your program that changed most, and shows the earlier values next to the other numbers. On the bars, a line marks the earlier share. A share can also change because something else got faster or slower.
+- **Small differences** are normal between two recordings of the same program, above all for functions with few calls.
+
+Functions are matched by name, so one that was renamed counts as new, and one that's only in the baseline isn't listed. Threads are matched by name too. A selected time range only applies to the open recording. The calls, the call stack and the code are always those of the open recording. To look at the other one, choose **Swap the two recordings** in the same menu.
 
 ## See the time on each line
 

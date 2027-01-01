@@ -20,7 +20,8 @@ public sealed class LineTimes
     public required bool HasUnreliableLines { get; init; }
 
     /// <summary>Adds up the time of some calls of one function. A recursive call inside another isn't counted again.</summary>
-    public static LineTimes Build(Profile profile, IEnumerable<Call> calls)
+    /// <param name="range">Only counts time in this range.</param>
+    public static LineTimes Build(Profile profile, IEnumerable<Call> calls, TimeRange? range = null)
     {
         var chosen = CallTree.WithoutNested(calls);
         var lines = new Dictionary<(int File, int Line), LineTime>();
@@ -38,7 +39,7 @@ public sealed class LineTimes
                 t.SelfMs + time.SelfMs, t.TotalMs + time.TotalMs, t.Samples + time.Samples);
         }
 
-        foreach (var (path, ms) in CallTree.TimePerStack(profile, chosen))
+        foreach (var (path, ms) in CallTree.TimePerStack(profile, chosen, range))
         {
             var entry = profile.Samples[path.Thread].Stacks[path.Stack]![path.TargetDepth];
             Add(entry, new LineTime(0, 0, path.Length == path.TargetDepth + 1 ? ms : 0, ms, 0));
@@ -50,6 +51,7 @@ public sealed class LineTimes
             hasCpuTimes |= samples.CpuDeltasMs is not null;
             for (var i = call.FirstSample; i < call.FirstSample + call.Samples; i++)
             {
+                if (range?.Contains(samples.TimesMs[i]) == false) continue;
                 var stack = samples.Stacks[samples.StackIndexes[i]]!;
                 var cpu = samples.CpuDeltasMs?[i] ?? 0;
                 Add(stack[call.Depth], new LineTime(stack.Length == call.Depth + 1 ? cpu : 0, cpu, 0, 0, 1));
