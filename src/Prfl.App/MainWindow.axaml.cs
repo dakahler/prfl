@@ -52,6 +52,7 @@ public partial class MainWindow : Window
         };
         Timeline.IsReselecting = () => ViewModel.IsReselecting;
         Timeline.CallPicked += ViewModel.SelectInTimeline;
+        Timeline.TimeOpened += ViewModel.SelectFrameAt;
         Timeline.CallOpened += _ => ViewModel.ViewIndex = MainViewModel.HistogramTab;
         AddHandler(DragDrop.DropEvent, OnDrop);
         ViewModel.Recent.Changed += () => _ = ViewModel.RefreshStartAsync();

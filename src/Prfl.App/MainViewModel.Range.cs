@@ -24,6 +24,7 @@ public sealed partial class MainViewModel
 
     partial void OnTimelineRangeChanged(DurationRange? value)
     {
+        NotifyFrame();
         if (_loading || _profile is not { } profile) return;
         RebuildFunctions();
         SetSummary(profile, ProfileSummary.Build(profile, value?.ToTime()));

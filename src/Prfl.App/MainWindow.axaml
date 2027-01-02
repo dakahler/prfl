@@ -36,7 +36,7 @@
                 ToolTip.Tip="See this recording as a timeline. Opens in your default browser; Firefox isn't required." />
         <Button Content="Export CSV…" Command="{Binding ExportCommand}" ToolTip.Tip="{Binding ExportTip}" />
       </StackPanel>
-      <StackPanel Orientation="Horizontal" Spacing="8">
+      <StackPanel ClipToBounds="True" Orientation="Horizontal" Spacing="8">
         <Button Content="Record…" Classes="accent" Click="OnRecord" IsEnabled="{Binding !IsRecording}" />
         <Button Content="Open…" Click="OnOpen" IsEnabled="{Binding !IsBusy}" />
         <Button Name="RecentButton" Click="OnRecent" AutomationProperties.Name="Recent recordings">
@@ -258,8 +258,11 @@
             <Button Name="StopComparingButton" DockPanel.Dock="Right" Classes="clear" Command="{Binding StopComparingCommand}" IsVisible="{Binding IsComparing}"
                     ToolTip.Tip="Stop comparing" AutomationProperties.Name="Stop comparing"><Path Data="M0,0 L8,8 M8,0 L0,8" StrokeThickness="1.4" Stroke="{DynamicResource InkBrush}" /></Button>
             <StackPanel Name="RangeChip" DockPanel.Dock="Left" Orientation="Horizontal" IsVisible="{Binding HasTimelineRange}" Margin="0,0,12,0">
-              <TextBlock Text="{Binding TimelineRangeText}" FontSize="12" VerticalAlignment="Center"
-                         ToolTip.Tip="All views only show this part of the recording. Calls that ran partly in it keep their full duration. Totals only count the time in it." />
+              <Button Name="PreviousFrameButton" Classes="clear" Command="{Binding PreviousFrameCommand}" IsVisible="{Binding HasFrame}"
+                      ToolTip.Tip="Previous frame" AutomationProperties.Name="Previous frame"><Path Data="M5,0 L0,5 L5,10" StrokeThickness="1.4" Stroke="{DynamicResource InkBrush}" /></Button>
+              <TextBlock Name="RangeText" Text="{Binding RangeChipText}" FontSize="12" FontFeatures="tnum" VerticalAlignment="Center" ToolTip.Tip="{Binding RangeChipTip}" />
+              <Button Name="NextFrameButton" Classes="clear" Command="{Binding NextFrameCommand}" IsVisible="{Binding HasFrame}"
+                      ToolTip.Tip="Next frame" AutomationProperties.Name="Next frame"><Path Data="M0,0 L5,5 L0,10" StrokeThickness="1.4" Stroke="{DynamicResource InkBrush}" /></Button>
               <Button Name="ClearRangeButton" Classes="clear" Command="{Binding ClearTimelineRangeCommand}"
                       ToolTip.Tip="Show the whole recording" AutomationProperties.Name="Show the whole recording"><Path Data="M0,0 L8,8 M8,0 L0,8" StrokeThickness="1.4" Stroke="{DynamicResource InkBrush}" /></Button>
             </StackPanel>
@@ -355,9 +358,11 @@
               <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6" Height="26">
                 <Button DockPanel.Dock="Right" Content="Reset zoom" Command="{Binding ResetTimelineCommand}"
                         IsVisible="{Binding TimelineView, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <Button Name="LimitButton" DockPanel.Dock="Right" Content="Show only this time" Command="{Binding LimitToViewCommand}" IsVisible="{Binding CanLimitToView}"
+                      ToolTip.Tip="Limits all views to the part of the recording shown here. To choose another part, drag along the time scale." Margin="8,0" />
                 <TextBlock Classes="heading" Text="Calls over time" VerticalAlignment="Center"
                            ToolTip.Tip="Each block is a call, with its caller above it. Scroll to zoom and drag to move. Hold Alt and scroll to move up or down. Click a thread's name to hide its calls. Drag along the time scale to limit all views to that time." />
-                <StackPanel Orientation="Horizontal" Margin="8,0">
+                <StackPanel Orientation="Horizontal" Margin="8,0" ClipToBounds="True">
                   <Border Classes="swatch" Background="{DynamicResource OwnCodeBrush}" /><TextBlock Classes="caption" Text="Your program" VerticalAlignment="Center" />
                   <Border Classes="swatch" Background="{DynamicResource OtherCodeBrush}" /><TextBlock Classes="caption" Text="Libraries" VerticalAlignment="Center" />
                   <Border Classes="swatch" Background="{DynamicResource SeriesBrush}" /><TextBlock Classes="caption" Text="Selected function" VerticalAlignment="Center" />
@@ -365,12 +370,12 @@
                 </StackPanel>
               </DockPanel>
               <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" Height="26">
-              <Button Name="LimitButton" DockPanel.Dock="Right" Content="Show only this time" Command="{Binding LimitToViewCommand}" IsVisible="{Binding CanLimitToView}"
-                      ToolTip.Tip="Limits all views to the part of the recording shown here. To choose another part, drag along the time scale." />
-              <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Name="FrameButton" DockPanel.Dock="Right" Content="Select one frame" Command="{Binding SelectFrameCommand}" IsVisible="{Binding CanSelectFrame}"
+                      ToolTip.Tip="Limits all views to one frame, from the start of one round of the main loop to the next: the one with the selected call, or else the one in the middle. You can also double-click one on the time scale." />
+              <StackPanel Orientation="Horizontal" Spacing="8" ClipToBounds="True">
                 <CheckBox Name="LoopBox" Content="Mark main loop" IsChecked="{Binding ShowsLoop}" MinHeight="0"
-                          ToolTip.Tip="Draws a dotted line at the start of each turn of the program's main loop, as far as prfl can tell." />
-                <Button Name="LoopButton" Click="OnLoop" IsVisible="{Binding ShowsLoop}" ToolTip.Tip="Choose the function that starts each turn of the loop.">
+                          ToolTip.Tip="Draws a dotted line at the start of each frame, which is one round of the program's main loop, as far as prfl can tell." />
+                <Button Name="LoopButton" Click="OnLoop" IsVisible="{Binding ShowsLoop}" ToolTip.Tip="Choose the function that starts each frame.">
                   <StackPanel Orientation="Horizontal" Spacing="7">
                     <TextBlock Text="{Binding LoopText}" MaxWidth="220" TextTrimming="CharacterEllipsis" />
                     <Path Data="M0,0 L4,4 L8,0" StrokeThickness="1.2" Stroke="{DynamicResource InkBrush}" VerticalAlignment="Center" />

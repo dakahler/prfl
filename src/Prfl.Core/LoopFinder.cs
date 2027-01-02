@@ -1,12 +1,35 @@
 namespace Prfl.Core;
 
-/// <summary>A function that a thread keeps calling, so that each call starts another turn of a loop.</summary>
-/// <param name="StartsMs">When each turn starts, in order.</param>
+/// <summary>A function that a thread keeps calling, so that each call starts another frame of a loop.</summary>
+/// <param name="StartsMs">When each frame starts, in order.</param>
 /// <param name="CpuMs">CPU time used by the calls, or their duration if the recording has no CPU times.</param>
 public sealed record ProgramLoop(int FunctionId, int ThreadId, IReadOnlyList<double> StartsMs, double CpuMs)
 {
-    /// <summary>The typical time from one turn to the next.</summary>
+    /// <summary>The typical time from one frame to the next.</summary>
     public double TypicalMs { get; } = Median([.. StartsMs.Zip(StartsMs.Skip(1), (a, b) => b - a)]);
+
+    /// <summary>The frame that was running at a moment. Before the first one, that's the first. Null if there are none.</summary>
+    public int? FrameAt(double ms)
+    {
+        if (StartsMs.Count == 0) return null;
+        int low = 0, high = StartsMs.Count;
+        while (low < high)
+        {
+            var middle = (low + high) / 2;
+            if (StartsMs[middle] <= ms) low = middle + 1;
+            else high = middle;
+        }
+        return Math.Max(0, low - 1);
+    }
+
+    /// <summary>A frame lasts until the next one starts. The last one takes as long as usual, or until its call ends.</summary>
+    public (double FromMs, double ToMs) FrameRange(Profile profile, int frame)
+    {
+        var from = StartsMs[frame];
+        if (frame + 1 < StartsMs.Count) return (from, StartsMs[frame + 1]);
+        var call = profile.CallsByFunction[FunctionId].FirstOrDefault(c => c.ThreadId == ThreadId && c.StartMs == from);
+        return (from, from + Math.Max(TypicalMs, call.DurationMs));
+    }
 
     private static double Median(double[] values)
     {
@@ -18,7 +41,7 @@ public sealed record ProgramLoop(int FunctionId, int ThreadId, IReadOnlyList<dou
 /// <summary>
 /// Guesses a program's main loop from the shape of its calls: one call that runs for much of the recording, and
 /// keeps calling the same function throughout. Of the functions called that way, the one using the most CPU time is
-/// taken as the loop's work, because the others are mostly waiting for the next turn.
+/// taken as the loop's work, because the others are mostly waiting for the next frame.
 /// <para>
 /// In programs with an event loop, such as Mac apps, that's a system function that waits for events and calls the
 /// program's own function for each frame from deep inside. See <see cref="WorkInside"/>.
@@ -27,7 +50,7 @@ public sealed record ProgramLoop(int FunctionId, int ThreadId, IReadOnlyList<dou
 public static class LoopFinder
 {
     private const double MinParentShare = 0.4;
-    private const int MinTurns = 8, Slices = 10, MinActiveSlices = 5;
+    private const int MinFrames = 8, Slices = 10, MinActiveSlices = 5;
     // Worker threads can be busier than the main thread, but are less likely to run the main loop.
     private const double MainThreadWeight = 3;
     private const double MinWorkShare = 0.5;
@@ -49,7 +72,7 @@ public static class LoopFinder
             .DistinctBy(l => (l.ThreadId, l.FunctionId))];
     }
 
-    /// <summary>Treats each call of a chosen function in one thread as a turn of the loop.</summary>
+    /// <summary>Treats each call of a chosen function in one thread as a frame of the loop.</summary>
     public static ProgramLoop From(Profile profile, int functionId, int threadId)
     {
         var calls = profile.CallsByFunction[functionId].Where(c => c.ThreadId == threadId && !c.IsRecursive).OrderBy(c => c.StartMs).ToList();
@@ -80,7 +103,7 @@ public static class LoopFinder
         return chain.First(l => Steadiness(l) >= steadiest - 0.1);
     }
 
-    /// <summary>The share of turns that come about as long after the last one as usual.</summary>
+    /// <summary>The share of frames that come about as long after the last one as usual.</summary>
     private static double Steadiness(ProgramLoop loop) =>
         loop.StartsMs.Zip(loop.StartsMs.Skip(1), (a, b) => b - a).Average(gap => gap > loop.TypicalMs / 2 && gap < loop.TypicalMs * 1.5 ? 1.0 : 0);
 
@@ -93,7 +116,7 @@ public static class LoopFinder
     }
 
     /// <summary>A loop goes on throughout, unlike something repeated during one stage of the program.</summary>
-    private static bool IsThroughout(Call parent, List<Call> calls) => calls.Count >= MinTurns
+    private static bool IsThroughout(Call parent, List<Call> calls) => calls.Count >= MinFrames
         && calls.Select(c => (int)((c.StartMs - parent.StartMs) / parent.DurationMs * Slices)).Distinct().Count() >= MinActiveSlices;
 
     private static IEnumerable<ProgramLoop> RepeatedIn(Call parent, IReadOnlyList<Call> lane, int thread)

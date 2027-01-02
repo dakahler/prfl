@@ -136,9 +136,11 @@ Calls that ran partly in the range are included and marked. They keep their full
 
 ### Main loop
 
-Dotted lines mark each turn of the program's main loop, such as a frame in a game. They appear once you've zoomed in far enough to tell them apart.
+Dotted lines mark the start of each frame, which is one round of the program's main loop. They appear once you've zoomed in far enough to tell them apart.
 
 prfl guesses the loop by looking for a call that runs for much of the recording and keeps calling the same function throughout. If it picks several, it prefers the one that uses the most CPU time, and the main thread. If that's a system function that waits for events, as in most Mac apps, prfl marks the function of your program that it calls for each frame. If the guess is wrong, use the menu next to **Mark main loop** to choose another one or the selected function. Clear the checkbox to hide the lines.
+
+To look at a single frame, double-click it on the time scale or choose **Select one frame**, which takes the one with the selected call, or else the one in the middle. All views then [only show that time](#look-at-part-of-a-recording). The arrows at the top right go to the previous and next frame from any tab. To look at the slowest frame, for example, select the longest call of the function that draws one, then choose **Select one frame** in the timeline.
 
 ## Explore the histogram
 

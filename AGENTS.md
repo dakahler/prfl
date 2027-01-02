@@ -89,6 +89,7 @@ Running the app always uses the real data folder on macOS, even with another `HO
 ## Time ranges and comparing
 
 - `MainViewModel.Includes` is the one filter for the list, the histogram and the calls. With a time range, calls that ran partly in it keep their real durations, and only sums are cut to the range (`TimeInRange`, and the `range` of `CallTree`, `LineTimes` and `ProfileSummary`). Don't cut the durations themselves: the histogram would show calls that never happened.
+- A frame is one round of the main loop, from the start of one to the next. The app calls it a frame for every program, not only games. Selecting one is an ordinary time range, and `SelectedFrame` recognizes it by its exact start and end, so it also works after a view is restored.
 - `ProfileComparison` matches functions and threads by name. Both histograms use the same bins, no narrower than the longer of the two sampling intervals, and percentages for heights. Single calls aren't drawn as blocks then, because a percentage isn't a number of blocks.
 - The list's **Change** and **Difference** columns take the place of **Max** and **Module** (`ShowComparedColumns`). Saved views have the positions of columns, so add new ones at the end.
 - The Summary tab's list of changes ranks by difference times number of calls, and leaves out functions with fewer than 5 calls in either recording. It and the shares cover all threads, like the rest of that tab.

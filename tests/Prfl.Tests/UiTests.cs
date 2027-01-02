@@ -1039,6 +1039,72 @@ public class UiTests
     }
 
     [Fact]
+    public Task One_frame_of_the_main_loop_can_be_selected() => InApp(async window =>
+    {
+        var vm = window.ViewModel;
+        var chart = Find<TimelineChart>(window, "Timeline");
+        var loop = vm.Loop!;
+        DurationRange Frame(int i) => new(loop.StartsMs[i], loop.StartsMs[i + 1]);
+        vm.SelectedFunction = vm.Functions.Single(f => f.Name == "D_RunFrame");
+        vm.SelectedCall = vm.Calls[300];
+        vm.TimelineView = new(loop.StartsMs[297], loop.StartsMs[306]);
+        await Settle();
+        SaveScreenshot(window, "frame-before.png");
+
+        // The frame of the selected call, without moving.
+        var view = vm.TimelineView;
+        Click(window, "FrameButton");
+        Assert.Equal((Frame(300), view), (vm.TimelineRange!, vm.TimelineView));
+        Assert.Equal("Frame 301 of 597", vm.RangeChipText);
+        Assert.Equal(300, loop.StartsMs.ToList().IndexOf(vm.SelectedCall!.StartMs));
+        Assert.Single(vm.Calls);
+        Assert.False(Find<Button>(window, "FrameButton").IsVisible);
+        SaveScreenshot(window, "frame.png");
+
+        // Stepping works from every tab. The timeline only moves if it has to, and keeps its zoom.
+        vm.ViewIndex = MainViewModel.HistogramTab;
+        await Settle();
+        Click(window, "NextFrameButton");
+        Assert.Equal((Frame(301), view, "D_RunFrame"), (vm.TimelineRange!, vm.TimelineView, vm.SelectedFunction?.Name));
+        SaveScreenshot(window, "frame-histogram.png");
+        for (var i = 0; i < 5; i++) Click(window, "PreviousFrameButton");
+        Assert.Equal(Frame(296), vm.TimelineRange);
+        Assert.Equal(view!.ToMs - view.FromMs, vm.TimelineView!.ToMs - vm.TimelineView.FromMs, 6);
+        Assert.True(vm.TimelineView.FromMs < Frame(296).FromMs && vm.TimelineView.ToMs > Frame(296).ToMs);
+
+        // Double-clicking the time scale selects the frame there, and zooms in if it would be too narrow to see.
+        vm.ViewIndex = MainViewModel.TimelineTab;
+        vm.TimelineView = null;
+        await Settle();
+        var point = chart.TranslatePoint(new Point((loop.StartsMs[100] + 5) / (vm.Profile!.Samples.Max(s => s.TimesMs[^1])) * chart.Bounds.Width, 10), window)!.Value;
+        for (var i = 0; i < 2; i++)
+        {
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+        }
+        await Settle();
+        var frame = loop.FrameAt(vm.TimelineRange!.FromMs)!.Value;
+        Assert.InRange(frame, 98, 102); // A pixel is more than a frame wide.
+        Assert.Equal(Frame(frame), vm.TimelineRange);
+        Assert.Equal(2 * (Frame(frame).ToMs - Frame(frame).FromMs), vm.TimelineView!.ToMs - vm.TimelineView.FromMs, 6);
+
+        // The ends, and a range that isn't a frame.
+        vm.SelectFrameAt(0);
+        Assert.Equal((Frame(0), false, true), (vm.TimelineRange!, vm.PreviousFrameCommand.CanExecute(null), vm.NextFrameCommand.CanExecute(null)));
+        vm.SelectFrameAt(1e9);
+        Assert.Equal(("Frame 597 of 597", false), (vm.RangeChipText, vm.NextFrameCommand.CanExecute(null)));
+        Assert.Single(vm.Functions, f => f.Name == "D_RunFrame" && f.Calls == 1);
+        vm.TimelineRange = new(5000, 6000);
+        Assert.Equal(("5.00 s to 6.00 s", true, false), (vm.RangeChipText, vm.CanSelectFrame, vm.HasFrame));
+        vm.ShowsLoop = false;
+        Assert.False(vm.CanSelectFrame);
+        window.Width = window.MinWidth;
+        vm.ShowsLoop = true;
+        await Settle();
+        SaveScreenshot(window, "frame-narrow.png");
+    }, DoomTests.RecordingPath);
+
+    [Fact]
     public Task The_main_loop_is_marked_and_can_be_changed() => InApp(async window =>
     {
         var vm = window.ViewModel;

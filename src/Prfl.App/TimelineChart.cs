@@ -78,7 +78,7 @@ public sealed class TimelineChart : ChartBase
     public DurationRange? View { get => GetValue(ViewProperty); set => SetValue(ViewProperty, value); }
     /// <summary>The selected range of time, or null if nothing is left out.</summary>
     public DurationRange? Range { get => GetValue(RangeProperty); set => SetValue(RangeProperty, value); }
-    /// <summary>The loop to mark with a dotted line at the start of each turn.</summary>
+    /// <summary>The loop to mark with a dotted line at the start of each frame.</summary>
     public ProgramLoop? Loop { get => GetValue(LoopProperty); set => SetValue(LoopProperty, value); }
     /// <summary>The loop's lines would be too close together, so they aren't drawn until the view is zoomed in.</summary>
     public bool HidesLoop { get; private set => SetAndRaise(HidesLoopProperty, ref field, value); }
@@ -106,6 +106,8 @@ public sealed class TimelineChart : ChartBase
 
     /// <summary>A call was clicked.</summary>
     public event Action<Call>? CallPicked;
+    /// <summary>A moment on the time scale was double-clicked.</summary>
+    public event Action<double>? TimeOpened;
     /// <summary>A call was double-clicked.</summary>
     public event Action<Call>? CallOpened;
 
@@ -167,13 +169,13 @@ public sealed class TimelineChart : ChartBase
         InvalidateVisual();
     }
 
-    private (int First, int Count) VisibleTurns()
+    private (int First, int Count) VisibleFrames()
     {
         if (Loop is not { } loop) return (0, 0);
-        var first = FirstTurnFrom(From);
-        return (first, FirstTurnFrom(From + Span) - first);
+        var first = FirstFrameFrom(From);
+        return (first, FirstFrameFrom(From + Span) - first);
 
-        int FirstTurnFrom(double ms)
+        int FirstFrameFrom(double ms)
         {
             int low = 0, high = loop.StartsMs.Count;
             while (low < high)
@@ -190,7 +192,7 @@ public sealed class TimelineChart : ChartBase
     {
         if (Loop is not { } loop || HidesLoop) return;
         var pen = new Pen(Brush("InkBrush"), 1, new DashStyle([1, 3], 0));
-        var (first, count) = VisibleTurns();
+        var (first, count) = VisibleFrames();
         using (context.PushOpacity(0.5))
             for (var i = first; i < first + count; i++)
             {
@@ -297,6 +299,12 @@ public sealed class TimelineChart : ChartBase
             CallOpened?.Invoke(call);
             return;
         }
+        if (e.ClickCount == 2 && e.GetPosition(this).Y < RulerHeight && Loop is not null && Bounds.Width > 0)
+        {
+            _press = null;
+            TimeOpened?.Invoke(ClampedTimeAt(e.GetPosition(this).X));
+            return;
+        }
         _dragged = false;
         if (e.GetPosition(this).Y < RulerHeight && Profile is not null && Bounds.Width > 0) PressRuler(e.GetPosition(this).X);
         else _press = (e.GetPosition(this), From, Offset);
@@ -387,7 +395,7 @@ public sealed class TimelineChart : ChartBase
         DrawRange(context);
         if (_rangeAnchor is null && Pointer is { Y: < (int)RulerHeight } hint)
             DrawTooltip(context, hint + new Vector(0, 34), Range is null ? "Drag to select a range of time" : "Drag to select another range. Click to show all.",
-                Range is null ? "The other views then only show that time." : "To change this one, drag one of its ends.");
+                Range is null ? Loop is null ? "The other views then only show that time." : "Double-click to select one frame." : "To change this one, drag one of its ends.");
         if (_dragged && _press is not null) return;
         if (Pointer is { } pointer && CallAt(pointer) is { } hovered && RectOf(hovered) is { } hoveredRect)
         {
