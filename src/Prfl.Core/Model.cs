@@ -56,15 +56,22 @@ public sealed class Profile
     /// <summary>The operating system it was recorded on.</summary>
     public string? System { get; init; }
 
-    /// <summary>For each function ID, whether it belongs to the recorded program itself and not to a library.</summary>
+    /// <summary>Names of libraries that seem to be part of the program: they're next to it or in its app, and their source files are known.</summary>
+    public IReadOnlySet<string> OwnLibraries { get; init; } = new HashSet<string>();
+
+    /// <summary>For each function ID, whether it belongs to the recorded program itself and not to a library of the system or someone else.</summary>
     public IReadOnlyList<bool> IsOwnCode => field ??= FindOwnCode();
 
     private bool[] FindOwnCode()
     {
         var programs = Threads.Select(t => global::System.IO.Path.GetFileNameWithoutExtension(t.ProcessName)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return [.. Functions.Select(f => f.Module.Length > 0
-            && (programs.Contains(f.Module) || programs.Contains(global::System.IO.Path.GetFileNameWithoutExtension(f.Module))))];
+            && (programs.Contains(f.Module) || OwnLibraries.Contains(f.Module) || programs.Contains(global::System.IO.Path.GetFileNameWithoutExtension(f.Module))))];
     }
+
+    /// <summary>The calls of a thread without those of library functions.</summary>
+    public OwnCalls OwnCallsOf(int threadId) => (_ownCalls ??= new OwnCalls?[Lanes.Count])[threadId] ??= new OwnCalls(Lanes[threadId], IsOwnCode);
+    private OwnCalls?[]? _ownCalls;
 
     public int SampleCount => Threads.Sum(t => t.SampleCount);
 

@@ -199,6 +199,7 @@ public static partial class ProfileLoader
         return new Profile
         {
             Path = path, IntervalMs = interval, Functions = functions, Threads = threads, CallsByFunction = calls, Samples = samples, Lanes = lanes, SourceFiles = files, System = raw.Meta.Oscpu,
+            OwnLibraries = FindOwnLibraries(threads, libraries, librarySymbols),
             RecordedAt = raw.Meta.StartTime is > 0 and < 1e14 and var ms ? DateTimeOffset.FromUnixTimeMilliseconds((long)ms) : null,
             IsSymbolicated = symbols is not null || raw.Meta.Symbolicated == true,
         };
@@ -314,6 +315,31 @@ public static partial class ProfileLoader
         return result;
 
         static string Tail(string[] parts, int length) => string.Join('/', parts.TakeLast(length));
+    }
+
+    /// <summary>
+    /// Finds libraries that were built with the program. Being in its folder isn't enough, because libraries from others
+    /// are often there too, but those rarely come with the names of their source files.
+    /// </summary>
+    private static HashSet<string> FindOwnLibraries(List<ThreadInfo> threads, List<RawLib> libraries, LibrarySymbols?[] symbols)
+    {
+        var programs = threads.Select(t => t.ProcessName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var folders = libraries.Where(l => l.Path is not null && l.Name is { } name && (programs.Contains(name) || programs.Contains(Path.GetFileNameWithoutExtension(name))))
+            .Select(l => FolderOf(l.Path!)).Where(f => f.Length > 1).ToHashSet();
+        return [.. libraries.Where((l, i) => l is { Name: not null, Path: { } path } && symbols[i]?.Functions.Any() == true
+            && folders.Any(f => Plain(path).StartsWith(f, StringComparison.OrdinalIgnoreCase))).Select(l => l.Name!)];
+
+        // The recording may come from another operating system, so accept both separators. macOS has two names for its
+        // temporary folders, and samply uses either.
+        static string Plain(string path) => path.StartsWith("/private/", StringComparison.Ordinal) ? path[8..] : path.Replace('\\', '/');
+
+        // An app on a Mac is a folder.
+        static string FolderOf(string path)
+        {
+            path = Plain(path);
+            var app = path.IndexOf(".app/Contents/", StringComparison.Ordinal);
+            return app >= 0 ? path[..(app + 5)] : path[..(path.LastIndexOf('/') + 1)];
+        }
     }
 
     private static double[] SampleTimes(RawSamples? samples)

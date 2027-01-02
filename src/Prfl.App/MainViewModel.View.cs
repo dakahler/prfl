@@ -14,6 +14,7 @@ public sealed record RecordingView
     public int Tab { get; init; } = MainViewModel.TimelineTab;
     public int? Thread { get; init; }
     public bool IncludeRecursive { get; init; }
+    public bool JustMyCode { get; init; }
     public string Search { get; init; } = "";
     public bool LogScale { get; init; }
 
@@ -67,7 +68,7 @@ public sealed partial class MainViewModel
         if (_profile is null || _tab is not { } tab) return;
         var view = new RecordingView
         {
-            Tab = ViewIndex, Thread = ShownThreadId, IncludeRecursive = IncludeRecursive, Search = Search, LogScale = LogScale,
+            Tab = ViewIndex, Thread = ShownThreadId, IncludeRecursive = IncludeRecursive, JustMyCode = JustMyCode, Search = Search, LogScale = LogScale,
             Function = Named(_choice.Function), FunctionThread = _choice.Filter.Thread?.ThreadId, FunctionRecursive = _choice.Filter.Recursive,
             CallThread = _choice.Call?.ThreadId, CallStartMs = _choice.Call?.StartMs, Range = _choice.Range, Zoom = _choice.Zoom,
             HeightShare = HeightShare, StackToggles = [.. _stackToggles], StackRow = SelectedStackRow is { } row ? StackRows.IndexOf(row) : -1,
@@ -105,7 +106,7 @@ public sealed partial class MainViewModel
         ThreadChoice ThreadOf(int? id) => Threads.FirstOrDefault(t => t.ThreadId == id) ?? Threads[0];
 
         _loading = true;
-        (IncludeRecursive, SelectedThread, Search, LogScale) = (view.IncludeRecursive, ThreadOf(view.Thread), view.Search, view.LogScale);
+        (IncludeRecursive, JustMyCode, SelectedThread, Search, LogScale) = (view.IncludeRecursive, view.JustMyCode, ThreadOf(view.Thread), view.Search, view.LogScale);
         (ShowsLoop, CodeTimeIndex) = (view.ShowsLoop, view.CodeTime);
         TimelineRange = view.TimelineRange is { } range && range.ToMs > range.FromMs ? range : null;
         _loading = false;

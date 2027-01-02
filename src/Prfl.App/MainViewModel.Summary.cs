@@ -30,7 +30,7 @@ public sealed partial class MainViewModel
 
     [ObservableProperty] private IReadOnlyList<SummaryFact> _summaryFacts = [];
     [ObservableProperty] private IReadOnlyList<HotSpotRow> _ownHotSpots = [];
-    [ObservableProperty] private IReadOnlyList<HotSpotRow> _hotSpots = [];
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowsAllHotSpots))] private IReadOnlyList<HotSpotRow> _hotSpots = [];
     [ObservableProperty] private IReadOnlyList<HotSpotRow> _busyThreads = [];
     [ObservableProperty] private bool _lacksCpuTimes;
 
@@ -107,7 +107,7 @@ public sealed partial class MainViewModel
         if (BaselineCalls(null, recursive: false) is not { } before) return [];
         var range = TimelineRange?.ToTime() ?? TimeRange.All;
         // Some imported recordings don't say which code is the program's.
-        var knowsOwn = profile.IsOwnCode.Contains(true);
+        var knowsOwn = KnowsOwnCode;
         return [.. profile.Functions.Where(f => !knowsOwn || profile.IsOwnCode[f.Id])
             .Select(f => RowOf(f, profile.CallsByFunction[f.Id].Where(c => !c.IsRecursive && range.Includes(c)), before)).OfType<FunctionRow>()
             .Where(r => r.Calls >= MinComparedCalls && r.Change!.Baseline.Length >= MinComparedCalls && r.DifferenceMs > 0)

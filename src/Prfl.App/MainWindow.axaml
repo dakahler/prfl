@@ -67,6 +67,8 @@
         <Button Content="Save as…" Command="{Binding SaveAsCommand}" ToolTip.Tip="Save a copy of this recording, including its function names" />
         <ComboBox ItemsSource="{Binding Threads}" SelectedItem="{Binding SelectedThread}" MinWidth="140" MaxWidth="360"
                   IsVisible="{Binding HasProfile}" />
+        <CheckBox Name="JustMyCodeBox" Content="Just my code" IsChecked="{Binding JustMyCode}" IsVisible="{Binding HasProfile}" IsEnabled="{Binding KnowsOwnCode}"
+                  ToolTip.Tip="{Binding JustMyCodeTip}" ToolTip.ShowOnDisabled="True" />
         <CheckBox Content="Include recursive calls" IsChecked="{Binding IncludeRecursive}" IsVisible="{Binding HasProfile}" />
       </StackPanel>
     </DockPanel>
@@ -381,7 +383,7 @@
                            ToolTip.Tip="Each block is a call, with its caller above it. Scroll to zoom and drag to move. Hold Alt and scroll to move up or down. Click a thread's name to hide its calls. Drag along the time scale to limit all views to that time." />
                 <StackPanel Orientation="Horizontal" Margin="8,0" ClipToBounds="True">
                   <Border Classes="swatch" Background="{DynamicResource OwnCodeBrush}" /><TextBlock Classes="caption" Text="Your program" VerticalAlignment="Center" />
-                  <Border Classes="swatch" Background="{DynamicResource OtherCodeBrush}" /><TextBlock Classes="caption" Text="Libraries" VerticalAlignment="Center" />
+                  <Border Classes="swatch" Background="{DynamicResource OtherCodeBrush}" IsVisible="{Binding !HidesLibraries}" /><TextBlock Classes="caption" Text="Libraries" VerticalAlignment="Center" IsVisible="{Binding !HidesLibraries}" />
                   <Border Classes="swatch" Background="{DynamicResource SeriesBrush}" /><TextBlock Classes="caption" Text="Selected function" VerticalAlignment="Center" />
                   <Border Classes="swatch" Background="{DynamicResource HighlightBrush}" /><TextBlock Classes="caption" Text="Selected call" VerticalAlignment="Center" />
                 </StackPanel>
@@ -409,7 +411,7 @@
               <ScrollBar DockPanel.Dock="Right" Orientation="Vertical" Maximum="{Binding #Timeline.MaxOffset}" ViewportSize="{Binding #Timeline.Viewport}"
                          Value="{Binding #Timeline.Offset, Mode=TwoWay}" SmallChange="18" LargeChange="180" AllowAutoHide="False"
                          IsVisible="{Binding #Timeline.MaxOffset}" />
-              <app:TimelineChart Name="Timeline" Profile="{Binding Profile}" ThreadId="{Binding ShownThreadId}" SelectedFunctionId="{Binding SelectedFunctionId}"
+              <app:TimelineChart Name="Timeline" HidesLibraries="{Binding HidesLibraries}" Profile="{Binding Profile}" ThreadId="{Binding ShownThreadId}" SelectedFunctionId="{Binding SelectedFunctionId}"
                                  Selected="{Binding SelectedCall}" View="{Binding TimelineView}" Range="{Binding TimelineRange}" Loop="{Binding MarkedLoop}" />
             </DockPanel>
           </Border>
@@ -506,7 +508,7 @@
                   </Grid>
                   <ItemsControl ItemsSource="{Binding OwnHotSpots}" ItemTemplate="{StaticResource HotSpotTemplate}" />
                 </StackPanel>
-                <StackPanel Spacing="2" IsVisible="{Binding HotSpots.Count}">
+                <StackPanel Spacing="2" IsVisible="{Binding ShowsAllHotSpots}">
                   <TextBlock Classes="heading" Text="Hot spots in all code" />
                   <TextBlock Classes="caption" Text="Time in each function itself, without the functions it called." TextWrapping="Wrap" Margin="0,0,0,4" />
                   <Grid ColumnDefinitions="*,90,60,Auto,80,80" Margin="8,0">

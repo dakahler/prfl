@@ -99,6 +99,12 @@ Running the app always uses the real data folder on macOS, even with another `HO
 - The Summary tab's list of changes ranks by difference times number of calls, and leaves out functions with fewer than 5 calls in either recording. It and the shares cover all threads, like the rest of that tab.
 - To see two real recordings compared, run `Real_recordings_can_be_compared` with `PRFL_COMPARE=new.prfl:old.prfl` and `PRFL_SCREENSHOTS`.
 
+## Just my code
+
+`Profile.IsOwnCode` decides what belongs to the program, for this option as well as the timeline's colors, the hot spots and the main loop. Besides the program, it includes `OwnLibraries`: those in its folder or app whose source files are known. Check `MainViewModel.HidesLibraries` and not `JustMyCode`, because without any own code everything would be hidden.
+
+It's a filter for what's listed, like the search, and not part of `Includes`. A library function that was selected before stays selected, with its histogram. In the timeline, `OwnCalls` moves calls up to fill the gaps, so a row isn't `Call.Depth` there. Use `Track.LaneOf`.
+
 ## Settings
 
 `AppSettings` keeps what the user chooses in the settings window, in `settings.json`. Use `MainViewModel.SaveFolder` for the recordings folder, not `RecordingsFolder`, which is only the default. prfl's own data, such as `recent.json` and the views, always stays in the folder above that default. What the app remembers by itself belongs in `SavedViews`, including the open tabs.

@@ -47,6 +47,35 @@ public class DoomTests
     }
 
     [Fact]
+    public async Task Own_calls_keep_their_order_without_libraries()
+    {
+        var p = await Loaded.Value;
+        foreach (var thread in p.Threads)
+        {
+            var own = p.OwnCallsOf(thread.Id);
+            Assert.Equal(p.Lanes[thread.Id].Sum(l => l.Count(c => p.IsOwnCode[c.FunctionId])), own.Lanes.Sum(l => l.Count));
+            for (var lane = 0; lane < own.Lanes.Count; lane++)
+                for (var i = 0; i < own.Lanes[lane].Count; i++)
+                {
+                    var call = own.Lanes[lane][i];
+                    Assert.True(p.IsOwnCode[call.FunctionId]);
+                    Assert.Equal(lane, own.LaneOf(call));
+                    if (i > 0) Assert.True(call.StartMs >= own.Lanes[lane][i - 1].StartMs + own.Lanes[lane][i - 1].DurationMs - 1e-6);
+                    if (lane > 0) Assert.True(CallLane.At(own.Lanes[lane - 1], call.StartMs + call.DurationMs / 2)?.Depth < call.Depth);
+                }
+        }
+        // Called by the system deep inside its event loop, and by main through that.
+        var frame = CallsOf(p, "D_RunFrame")[0];
+        Assert.InRange(p.OwnCallsOf(frame.ThreadId).LaneOf(frame)!.Value, 1, frame.Depth - 5);
+
+        var all = CallTree.Build(p, [frame]);
+        var mine = CallTree.Build(p, [frame], onlyOwn: true);
+        Assert.Equal(all.TotalMs, mine.TotalMs, 6);
+        Assert.Equal(mine.TotalMs, Selfs(mine), 6);
+        static double Selfs(CallTreeNode n) => n.SelfMs + n.Children.Sum(Selfs);
+    }
+
+    [Fact]
     public async Task Frames_follow_the_display()
     {
         var frames = CallsOf(await Loaded.Value, "D_RunFrame");

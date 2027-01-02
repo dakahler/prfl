@@ -147,6 +147,16 @@ A new recording opens in the **Timeline** tab. It shows every call as a block, w
 
 When zoomed out, calls narrower than a pixel share one block.
 
+### Just my code
+
+Choose **Just my code** at the top to hide functions of the operating system and other libraries. This affects the list of functions, the timeline, the call stack and the hot spots in the summary.
+
+- **Durations don't change.** A function still takes as long as it did, including the libraries it called. In the call stack, that time counts toward the function of yours that called them.
+- **Callbacks stay connected.** If a library calls back into your program, your function appears right below the one of yours that called the library.
+- **What counts as yours:** the program itself, and libraries in its folder or app if prfl knows their source files. Library code that the compiler put into your program, such as C++ templates, counts as yours too. The same rule decides the colors in the timeline.
+
+The timeline then leaves out threads that only ran library code. Some imported recordings don't say which program they're of, and the option isn't available for those.
+
 ### Look at part of a recording
 
 Drag along the time scale at the top of the timeline to select a range of time. All views then only show that part: the list of functions, the histogram, the calls, the call stack, the code and the summary. Or zoom in and choose **Show only this time**.

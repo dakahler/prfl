@@ -1068,6 +1068,34 @@ public class RecordingStepTests
     }
 
     [Fact]
+    public async Task Libraries_built_with_the_program_are_its_own_code()
+    {
+        var samply = SamplyRunner.Find();
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("PRFL_WORKLOAD") is null || samply is null || !OperatingSystem.IsMacOS(), "Needs PRFL_WORKLOAD and samply, on macOS.");
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            void Run(string command)
+            {
+                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("sh", ["-c", command]) { WorkingDirectory = folder.FullName })!;
+                process.WaitForExit();
+                Assert.Equal(0, process.ExitCode);
+            }
+            string Code(string name) => $"void {name}(void) {{ for (volatile int i = 0; i < 100000000; i++); }}";
+            foreach (var name in new[] { "mine", "theirs" }) File.WriteAllText(Path.Combine(folder.FullName, name + ".c"), Code(name));
+            File.WriteAllText(Path.Combine(folder.FullName, "main.c"), "void mine(void); void theirs(void); int main(void) { mine(); theirs(); }");
+            Run("cc -g -O1 -c mine.c main.c && cc -O1 -c theirs.c && for l in mine theirs; do cc -dynamiclib $l.o -o lib$l.dylib -install_name @executable_path/lib$l.dylib; done "
+                + "&& cc main.o libmine.dylib libtheirs.dylib -o program");
+            var recording = Recorder.Start(samply!, new RecordingOptions { Program = Path.Combine(folder.FullName, "program") }, Path.Combine(folder.FullName, "a.prfl"));
+            var profile = await ProfileLoader.LoadAsync(await recording.WaitAsync(), cancel: TestContext.Current.CancellationToken);
+            bool IsOwn(string name) => profile.IsOwnCode[profile.Functions.Single(f => f.Name == name).Id];
+            // The other one is in the same folder, but there's no sign that its source is the user's.
+            Assert.Equal((true, true, false), (IsOwn("main"), IsOwn("mine"), IsOwn("theirs")));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
     public async Task Different_functions_with_the_same_name_are_kept_apart()
     {
         var samply = SamplyRunner.Find();

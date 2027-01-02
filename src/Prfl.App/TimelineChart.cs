@@ -17,6 +17,8 @@ public sealed class TimelineChart : ChartBase
         AvaloniaProperty.Register<TimelineChart, Profile?>(nameof(Profile));
     public static readonly StyledProperty<int?> ThreadIdProperty =
         AvaloniaProperty.Register<TimelineChart, int?>(nameof(ThreadId));
+    public static readonly StyledProperty<bool> HidesLibrariesProperty =
+        AvaloniaProperty.Register<TimelineChart, bool>(nameof(HidesLibraries));
     public static readonly StyledProperty<int> SelectedFunctionIdProperty =
         AvaloniaProperty.Register<TimelineChart, int>(nameof(SelectedFunctionId), -1);
     public static readonly StyledProperty<CallRow?> SelectedProperty =
@@ -40,14 +42,16 @@ public sealed class TimelineChart : ChartBase
     private const double EdgeWidth = 5;
     private const double MinSpanMs = 0.001, MinLoopSpacing = 24, MinRevealedWidth = 24;
 
-    private sealed class Track(ThreadInfo thread, IReadOnlyList<IReadOnlyList<Call>> lanes)
+    private sealed class Track(ThreadInfo thread, IReadOnlyList<IReadOnlyList<Call>> lanes, OwnCalls? own)
     {
         public ThreadInfo Thread => thread;
         public IReadOnlyList<IReadOnlyList<Call>> Lanes => lanes;
         public bool IsExpanded { get; set; } = true;
         public double Top { get; set; }
         public double Height => HeaderHeight + TrackGap + (IsExpanded ? lanes.Count * LaneHeight : 0);
-        public double LaneTop(int depth) => Top + HeaderHeight + depth * LaneHeight;
+        public double LaneTop(int lane) => Top + HeaderHeight + lane * LaneHeight;
+        /// <summary>The row of a call, or null if it's hidden.</summary>
+        public int? LaneOf(Call call) => own is null ? call.Depth : own.LaneOf(call);
     }
 
     private List<Track> _tracks = [];
@@ -71,6 +75,8 @@ public sealed class TimelineChart : ChartBase
     public Profile? Profile { get => GetValue(ProfileProperty); set => SetValue(ProfileProperty, value); }
     /// <summary>The thread to show, or null for all of them.</summary>
     public int? ThreadId { get => GetValue(ThreadIdProperty); set => SetValue(ThreadIdProperty, value); }
+    /// <summary>Leaves out library functions, and threads that only ran those.</summary>
+    public bool HidesLibraries { get => GetValue(HidesLibrariesProperty); set => SetValue(HidesLibrariesProperty, value); }
     /// <summary>The function whose calls are highlighted, or -1.</summary>
     public int SelectedFunctionId { get => GetValue(SelectedFunctionIdProperty); set => SetValue(SelectedFunctionIdProperty, value); }
     public CallRow? Selected { get => GetValue(SelectedProperty); set => SetValue(SelectedProperty, value); }
@@ -126,6 +132,14 @@ public sealed class TimelineChart : ChartBase
             // Loops often run in bursts, so the average spacing would be misleading.
             HidesLoop = Loop is { StartsMs.Count: > 1 } loop && loop.TypicalMs / Span * Bounds.Width < MinLoopSpacing;
         if (change.Property == ProfileProperty || change.Property == ThreadIdProperty) BuildTracks();
+        else if (change.Property == HidesLibrariesProperty)
+        {
+            // The threads stay the same, so those that were closed stay closed.
+            var collapsed = CollapsedThreads;
+            BuildTracks();
+            foreach (var track in _tracks) track.IsExpanded = !collapsed.Contains(track.Thread.Id);
+            Arrange();
+        }
         else if (change.Property == SelectedProperty && IsReselecting?.Invoke() != true) Reveal();
         else if (change.Property == BoundsProperty)
         {
@@ -144,7 +158,8 @@ public sealed class TimelineChart : ChartBase
         _picked = null;
         _tracks = Profile is not { } profile ? [] : [.. profile.Threads
             .Where(t => ThreadId is not { } id || t.Id == id).OrderByDescending(t => t.SampleCount)
-            .Select(t => new Track(t, profile.Lanes[t.Id]))];
+            .Select(t => HidesLibraries && profile.OwnCallsOf(t.Id) is var own ? new Track(t, own.Lanes, own) : new Track(t, profile.Lanes[t.Id], null))
+            .Where(t => t.Lanes.Count > 0 || ThreadId is not null || !HidesLibraries)];
         if (Profile is { } p)
         {
             _endMs = Math.Max(1, p.Lanes.SelectMany(l => l.Take(1)).Where(l => l.Count > 0).Select(l => l[^1].StartMs + l[^1].DurationMs).DefaultIfEmpty(1).Max());
@@ -233,12 +248,13 @@ public sealed class TimelineChart : ChartBase
             var span = right - left < MinRevealedWidth ? Math.Min(call.DurationMs * 8, _endMs) : Span;
             Show(call.StartMs + call.DurationMs / 2 - span / 2, span);
         }
+        if (track.LaneOf(call) is not { } lane) return;
         if (!track.IsExpanded)
         {
             track.IsExpanded = true;
             Arrange();
         }
-        var top = track.LaneTop(call.Depth);
+        var top = track.LaneTop(lane);
         if (top < Offset || top + LaneHeight > Offset + Viewport) Offset = Math.Clamp(top - Viewport / 2, 0, MaxOffset);
     }
 
@@ -481,8 +497,8 @@ public sealed class TimelineChart : ChartBase
 
     private Rect? RectOf(Call call)
     {
-        if (_tracks.Find(t => t.Thread.Id == call.ThreadId) is not { IsExpanded: true } track) return null;
-        double left = XOf(call.StartMs), right = XOf(call.StartMs + call.DurationMs), y = RulerHeight + track.LaneTop(call.Depth) - Offset;
+        if (_tracks.Find(t => t.Thread.Id == call.ThreadId) is not { IsExpanded: true } track || track.LaneOf(call) is not { } lane) return null;
+        double left = XOf(call.StartMs), right = XOf(call.StartMs + call.DurationMs), y = RulerHeight + track.LaneTop(lane) - Offset;
         return right < 0 || left > Bounds.Width || y > Bounds.Height || y + LaneHeight < RulerHeight ? null
             : BlockRect(Math.Max(left, -10), Math.Min(right, Bounds.Width + 10), y);
     }

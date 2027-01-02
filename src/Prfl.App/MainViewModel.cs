@@ -275,6 +275,7 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
         if (isNew) ShowSummary();
         ViewIndex = TimelineTab;
         OnPropertyChanged(nameof(HasProfile));
+        foreach (var name in (string[])[nameof(KnowsOwnCode), nameof(HidesLibraries), nameof(ShowsAllHotSpots), nameof(JustMyCodeTip)]) OnPropertyChanged(name);
         OnPropertyChanged(nameof(Profile));
         ViewTimelineCommand.NotifyCanExecuteChanged();
         ExportCommand.NotifyCanExecuteChanged();
@@ -388,9 +389,9 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
     private void FilterFunctions(int? selectedId)
     {
         var words = Search.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        Functions = [.. _allFunctions.Where(f => words.All(w =>
+        Functions = [.. _allFunctions.Where(f => (!HidesLibraries || _profile!.IsOwnCode[f.Function.Id]) && words.All(w =>
             f.Name.Contains(w, StringComparison.OrdinalIgnoreCase) || f.Module.Contains(w, StringComparison.OrdinalIgnoreCase)))];
-        // Keep the charts on the chosen function while searching, even if the search hides its row.
+        // Keep the charts on the chosen function while searching or hiding libraries, even if that hides its row.
         var match = Functions.FirstOrDefault(f => f.Function.Id == selectedId)
                     ?? _allFunctions.FirstOrDefault(f => f.Function.Id == selectedId);
         SelectedFunction = match;

@@ -48,7 +48,7 @@ public sealed partial class MainViewModel
         var rows = new List<StackRow>();
         if (_profile is not null && SelectedFunction is not null && Calls.Count > 0)
         {
-            var root = CallTree.Build(_profile, SelectedCall is { } one ? [one.Call] : Calls.Select(c => c.Call), TimelineRange?.ToTime());
+            var root = CallTree.Build(_profile, SelectedCall is { } one ? [one.Call] : Calls.Select(c => c.Call), TimelineRange?.ToTime(), HidesLibraries);
             _stackTotalMs = root.TotalMs;
             AddChildren(rows, root, depth: -1, level: -1, indent: true, expand: true);
         }

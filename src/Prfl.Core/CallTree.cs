@@ -31,7 +31,10 @@ public static class CallTree
     /// calls. A recursive call inside another of the calls isn't counted again.
     /// </summary>
     /// <param name="range">Only counts time in this range.</param>
-    public static CallTreeNode Build(Profile profile, IEnumerable<Call> calls, TimeRange? range = null)
+    /// <param name="onlyOwn">
+    /// Leaves out library functions, except the one the calls are of. Their time goes to the function that called them.
+    /// </param>
+    public static CallTreeNode Build(Profile profile, IEnumerable<Call> calls, TimeRange? range = null, bool onlyOwn = false)
     {
         var times = TimePerStack(profile, WithoutNested(calls), range);
         var root = new CallTreeNode(-1);
@@ -42,6 +45,7 @@ public static class CallTree
             node.TotalMs += ms;
             for (var depth = 0; depth < path.Length; depth++)
             {
+                if (onlyOwn && depth != path.TargetDepth && !profile.IsOwnCode[stack[depth].FunctionId]) continue;
                 node = node.Child(stack[depth].FunctionId);
                 node.TotalMs += ms;
                 if (depth == path.TargetDepth) node.IsTarget = true;

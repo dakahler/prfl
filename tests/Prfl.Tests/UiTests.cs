@@ -602,6 +602,7 @@ public class UiTests
             Get<Grid>("Workspace").ColumnDefinitions[0].Width = new GridLength(14, GridUnitType.Star);
             vm.SelectedThread = vm.Threads.Single(t => t.ThreadId == 1);
             vm.IncludeRecursive = true;
+            vm.JustMyCode = true;
             vm.TimelineRange = new(2, 1000);
             await vm.CompareAsync(other);
             vm.Search = "f5";
@@ -629,7 +630,7 @@ public class UiTests
                 vm.SelectedCall?.Call.StartMs, vm.Zoom, vm.Range, vm.HeightShare, string.Join(',', vm.StackRows.Select(r => r.IsExpanded)), vm.ShowsLoop, vm.SelectedStackRow?.Name,
                 vm.CodeTimeIndex, vm.TimelineView, Get<TimelineChart>("Timeline").RestorableOffset, string.Join(',', vm.Functions.Select(f => f.Name)),
                 Get<DataGrid>("FunctionGrid").CollectionView.SortDescriptions.Single().Direction, Get<DataGrid>("CallGrid").CollectionView.SortDescriptions.Single().PropertyPath,
-                window.ClientSize.Width, Get<Grid>("Workspace").ColumnDefinitions[0].Width.Value, vm.LoopText, vm.TimelineRange, vm.BaselinePath, vm.Calls.Count];
+                window.ClientSize.Width, Get<Grid>("Workspace").ColumnDefinitions[0].Width.Value, vm.LoopText, vm.TimelineRange, vm.BaselinePath, vm.Calls.Count, vm.JustMyCode];
             var before = State();
             Assert.Equal("f59", vm.LoopText);
             Assert.Equal((123.0, 1111.0, 0.5), (before[15], before[19], before[9]));
@@ -958,6 +959,64 @@ public class UiTests
         }
         return true;
     }, TestContext.Current.CancellationToken);
+
+    [Fact]
+    public Task Just_my_code_hides_libraries() => InApp(async window =>
+    {
+        var vm = window.ViewModel;
+        var timeline = Find<TimelineChart>(window, "Timeline");
+        var all = vm.Functions.Count;
+        Assert.True(Find<CheckBox>(window, "JustMyCodeBox").IsEffectivelyEnabled);
+        Pick(window, "D_RunFrame");
+        vm.SelectedCall = vm.Calls[300];
+        vm.ViewIndex = MainViewModel.TimelineTab;
+        await Settle();
+        var (calls, call, total) = (vm.Calls.Count, vm.SelectedCall, vm.SelectedFunction!.Total);
+        var view = vm.TimelineView;
+        string[] libraries = [.. vm.StackRows.Where(r => !r.IsLabel && !vm.Profile!.IsOwnCode[r.FunctionId]).Select(r => r.Name)];
+        Assert.NotEmpty(libraries);
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Find<CheckBox>(window, "JustMyCodeBox").IsChecked = true;
+        Dispatcher.UIThread.RunJobs();
+        Console.WriteLine($"Hid libraries in {clock.ElapsedMilliseconds} ms");
+        await Settle();
+        SaveScreenshot(window, "my-code-timeline.png");
+        Assert.InRange(vm.Functions.Count, 10, all - 1);
+        Assert.All(vm.Functions, f => Assert.True(vm.Profile!.IsOwnCode[f.Function.Id]));
+        Assert.All(vm.StackRows, r => Assert.True(r.IsLabel || vm.Profile!.IsOwnCode[r.FunctionId]));
+        // What was selected stays as it was, and so does the part of the timeline in view.
+        Assert.Equal((calls, call, total, view), (vm.Calls.Count, vm.SelectedCall, vm.SelectedFunction!.Total, vm.TimelineView));
+        Assert.Equal("100.0%", vm.StackRows.Single(r => r.IsTarget).Share);
+
+        // A library function from the summary can still be looked at, with the program's functions around it.
+        vm.ViewIndex = MainViewModel.SummaryTab;
+        await Settle();
+        SaveScreenshot(window, "my-code-summary.png");
+        Assert.False(vm.ShowsAllHotSpots);
+        var library = vm.HotSpots.First(h => !vm.Profile!.IsOwnCode[h.FunctionId!.Value]);
+        vm.OpenHotSpot(library);
+        await Settle();
+        Assert.Equal(library.Name, vm.SelectedFunction!.Name);
+        Assert.Null(vm.GridSelection);
+        Assert.Contains(vm.StackRows, r => r.IsTarget);
+
+        vm.JustMyCode = false;
+        await Settle();
+        Assert.Equal(all, vm.Functions.Count);
+        Assert.Equal(library.Name, vm.SelectedFunction!.Name);
+    }, DoomTests.RecordingPath);
+
+    [Fact]
+    public Task Just_my_code_needs_to_know_the_program() => InApp(async window =>
+    {
+        // This recording has no modules, so nothing may be hidden.
+        window.ViewModel.JustMyCode = true;
+        await Settle();
+        Assert.False(Find<CheckBox>(window, "JustMyCodeBox").IsEffectivelyEnabled);
+        Assert.Equal(3, window.ViewModel.Functions.Count);
+        Assert.NotEmpty(Find<TimelineChart>(window, "Timeline").Profile!.Lanes);
+    });
 
     [Fact]
     public Task Switching_tabs_is_quick() => InApp(async window =>
