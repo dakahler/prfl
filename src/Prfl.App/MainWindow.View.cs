@@ -21,6 +21,7 @@ public partial class MainWindow
     private void SaveViews()
     {
         ViewModel.SaveView();
+        ViewModel.SaveTabs();
         // The size of a maximized window isn't the one to go back to.
         if (WindowState == WindowState.Minimized) return;
         var old = ViewModel.Views.Load<WindowLayout>(LayoutName);

@@ -22,6 +22,8 @@ Delete the prfl folder or app. To remove your recordings, settings and copies of
 - Windows: `%LOCALAPPDATA%\prfl`
 - macOS: `~/Library/Application Support/prfl`
 
+If you chose another folder for recordings in the settings, delete those separately.
+
 ## Set up
 
 These steps are for running from source. A [downloaded copy](#download) already includes .NET and samply, so it needs no setup.
@@ -78,12 +80,12 @@ prfl shows the time, a graph of the program's CPU use over the last minute, its 
 
 ## Save and open recordings
 
-New recordings are saved automatically, and **Open…** starts in the folder that holds them:
+New recordings are saved automatically, and **Open…** starts in the folder that holds them. You can choose another one in the [settings](#settings). The usual one is:
 
 - macOS: `~/Library/Application Support/prfl/Recordings`
 - Windows: `%LOCALAPPDATA%\prfl\Recordings`
 
-Each recording opens in its own tab at the top, including new ones you make. Opening one that's open already goes to its tab. Close a tab with its **×**, a middle click, or Ctrl+W (Cmd+W on a Mac). Ctrl+Tab goes to the next one. Tabs aren't opened again after you quit prfl, but each recording still opens the way you left it.
+Each recording opens in its own tab at the top, including new ones you make. Opening one that's open already goes to its tab. Close a tab with its **×**, a middle click, or Ctrl+W (Cmd+W on a Mac). Ctrl+Tab goes to the next one. To have the same tabs again the next time you start prfl, turn that on in the [settings](#settings).
 
 While no recording is open, the start page lists your recent recordings. Click one to open it. You can also start a recording or import a profile from there.
 
@@ -92,6 +94,15 @@ While no recording is open, the start page lists your recent recordings. Click o
 A recording opens the way you left it: the same tab, selection, filters, zoom, sorting and scroll position. This works however you open it, and also after renaming, moving or copying the file. prfl keeps this for the last 500 recordings with its settings. The size of the window and its panels is remembered too, and is the same for all recordings.
 
 Use **Save as…** to keep a copy somewhere else. Each recording is two files, such as `app.prfl` and `app.syms.json`. The second holds the function names, so keep them together. prfl never deletes recordings, so clear out this folder from time to time.
+
+### Settings
+
+The button at the top right, or Ctrl+, (Cmd+, on a Mac), opens the settings. Changes apply right away.
+
+- **Recordings folder:** where new recordings and imported profiles are saved. Recordings you already have stay where they are.
+- **Samples per second:** the rate for new recordings, unless you choose another for one.
+- **Appearance:** light, dark, or the same as your system.
+- **Open the same tabs again when prfl starts:** off by default.
 
 ### Import profiles from other tools
 

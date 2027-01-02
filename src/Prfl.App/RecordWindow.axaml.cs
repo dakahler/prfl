@@ -24,7 +24,7 @@ public sealed partial class RecordingForm : ObservableObject
     [ObservableProperty] private bool _useSymbolServer;
     [ObservableProperty] private string? _problem;
 
-    public int[] Rates { get; } = [1000, 2000, 4000, 8000];
+    public IReadOnlyList<int> Rates => AppSettings.Rates;
     public bool IsWindows => OperatingSystem.IsWindows();
     public bool NeedsSamplySetup { get; } = OperatingSystem.IsMacOS() && !SamplyRunner.IsBundled;
     public bool CannotSample { get; init; } = Recorder.CannotSample;

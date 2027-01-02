@@ -1,0 +1,33 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:Prfl.App" x:Class="Prfl.App.SettingsWindow" x:DataType="app:SettingsForm"
+        Title="Settings" Width="560" SizeToContent="Height" CanResize="False" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource PageBrush}">
+  <StackPanel Margin="20" Spacing="20">
+    <StackPanel Spacing="6">
+      <TextBlock Name="FolderLabel" Classes="heading" Text="Recordings folder" />
+      <DockPanel>
+        <Button Name="ChooseFolderButton" DockPanel.Dock="Right" Content="Choose…" Click="OnChooseFolder" Margin="8,0,0,0" />
+        <Button Name="DefaultFolderButton" DockPanel.Dock="Right" Content="Use default" Command="{Binding UseDefaultFolderCommand}" IsVisible="{Binding HasOwnFolder}" Margin="8,0,0,0" />
+        <TextBox Name="FolderBox" Text="{Binding Folder, Mode=OneWay}" IsReadOnly="True" ToolTip.Tip="{Binding Folder}" AutomationProperties.LabeledBy="{Binding #FolderLabel}" />
+      </DockPanel>
+      <TextBlock Classes="caption" TextWrapping="Wrap" Text="New recordings and imported profiles are saved here. Recordings you already have stay where they are." />
+      <TextBlock Name="FolderProblem" Text="{Binding Problem}" TextWrapping="Wrap" Foreground="{DynamicResource HighlightBrush}"
+                 IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    </StackPanel>
+    <StackPanel Spacing="6">
+      <TextBlock Name="RateLabel" Classes="heading" Text="Samples per second" />
+      <ComboBox Name="RateBox" ItemsSource="{Binding Rates}" SelectedItem="{Binding Rate}" MinWidth="140" AutomationProperties.LabeledBy="{Binding #RateLabel}" />
+      <TextBlock Classes="caption" TextWrapping="Wrap" Text="Used for new recordings, unless you choose another rate for one. Higher rates catch shorter calls, but slow the program more and make larger files." />
+    </StackPanel>
+    <StackPanel Spacing="6">
+      <TextBlock Name="AppearanceLabel" Classes="heading" Text="Appearance" />
+      <ComboBox Name="AppearanceBox" SelectedIndex="{Binding AppearanceIndex}" MinWidth="140" AutomationProperties.LabeledBy="{Binding #AppearanceLabel}">
+        <ComboBoxItem Content="Same as system" />
+        <ComboBoxItem Content="Light" />
+        <ComboBoxItem Content="Dark" />
+      </ComboBox>
+    </StackPanel>
+    <CheckBox Name="ReopenBox" Content="Open the same tabs again when prfl starts" IsChecked="{Binding ReopensTabs}" />
+    <Button Content="Done" Classes="accent" IsDefault="True" IsCancel="True" Click="OnDone" HorizontalAlignment="Right" />
+  </StackPanel>
+</Window>

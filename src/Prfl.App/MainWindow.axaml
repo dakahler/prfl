@@ -48,6 +48,10 @@
         <Button Content="View in Firefox Profiler" Command="{Binding ViewTimelineCommand}"
                 ToolTip.Tip="See this recording as a timeline. Opens in your default browser; Firefox isn't required." />
         <Button Content="Export CSV…" Command="{Binding ExportCommand}" ToolTip.Tip="{Binding ExportTip}" />
+        <Button Name="SettingsButton" Click="OnSettings" ToolTip.Tip="Settings" AutomationProperties.Name="Settings">
+          <Path Data="M0,2.5 L8,2.5 M12,2.5 L15,2.5 M12,2.5 A2,2 0 1 1 8,2.5 A2,2 0 1 1 12,2.5 M0,9.5 L3,9.5 M7,9.5 L15,9.5 M7,9.5 A2,2 0 1 1 3,9.5 A2,2 0 1 1 7,9.5"
+                StrokeThickness="1.3" Stroke="{DynamicResource InkBrush}" VerticalAlignment="Center" />
+        </Button>
       </StackPanel>
       <StackPanel ClipToBounds="True" Orientation="Horizontal" Spacing="8">
         <Button Content="Record…" Classes="accent" Click="OnRecord" IsEnabled="{Binding !IsRecording}" />

@@ -48,7 +48,7 @@ public sealed record ThreadChoice(string Name, int? ThreadId)
     public override string ToString() => Name;
 }
 
-public sealed partial class MainViewModel(RecentRecordings? recent = null, SourceSettings? source = null, SavedViews? views = null) : ObservableObject
+public sealed partial class MainViewModel(RecentRecordings? recent = null, SourceSettings? source = null, SavedViews? views = null, AppSettings? settings = null) : ObservableObject
 {
     /// <summary>Recordings that were recorded, opened or saved lately. Kept only in memory unless one is passed in.</summary>
     public RecentRecordings Recent { get; } = recent ?? new RecentRecordings();
@@ -147,14 +147,12 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
         : double.IsPositiveInfinity(r.ToMs) ? $"Calls of {DurationFormat.Format(r.FromMs)} or more"
         : $"Calls from {DurationFormat.Format(r.FromMs)} to {DurationFormat.Format(r.ToMs)}";
 
-    /// <summary>Where new recordings are saved.</summary>
+    /// <summary>Where new recordings are saved, unless the user chose another folder.</summary>
     public static string RecordingsFolder { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "prfl", "Recordings");
 
-    /// <summary>Where this window saves new recordings.</summary>
     /// <summary>Copies of Mac apps that can be profiled.</summary>
     public static string CopiesFolder { get; } = Path.Combine(Path.GetDirectoryName(RecordingsFolder)!, "Copies");
-    public string SaveFolder { get; set; } = RecordingsFolder;
 
     /// <summary>Asks where to save a copy of the recording, given its current name. Set by the window.</summary>
     public Func<string, Task<string?>>? PickSavePath { get; set; }
@@ -193,7 +191,7 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
     /// <param name="reload">Reads it again even if it's open.</param>
     /// <param name="into">A tab to use for it instead of a new one.</param>
     /// <returns>Whether it was opened. If not, <see cref="Error"/> says why.</returns>
-    public async Task<bool> OpenAsync(string path, bool isNewRecording = false, bool saveSystemNames = false, bool reload = false, RecordingTab? into = null)
+    public async Task<bool> OpenAsync(string path, bool isNewRecording = false, bool saveSystemNames = false, bool reload = false, RecordingTab? into = null, bool isReopened = false)
     {
         path = ProfileLoader.ProfileFor(path);
         Error = null;
@@ -230,7 +228,8 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
                 live.FillsWindow = false;
                 OnPropertyChanged(nameof(ShowsWorkspace));
             }
-            Recent.Add(path);
+            // Starting the app doesn't make a recording more recent.
+            if (!isReopened) Recent.Add(path);
             return true;
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
@@ -520,10 +519,15 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
             Error = "Couldn't find samply. Install it from github.com/mstange/samply, or set SAMPLY_PATH to its location.";
             return false;
         }
+        try { Directory.CreateDirectory(SaveFolder); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Error = $"Couldn't use the recordings folder, {SaveFolder}. {e.Message} You can choose another one in the settings.";
+            return false;
+        }
         using var watching = new CancellationTokenSource();
         try
         {
-            Directory.CreateDirectory(SaveFolder);
             var name = options.Program is { } program ? Path.GetFileNameWithoutExtension(program) : options.AttachName ?? $"pid-{options.AttachPid}";
             var fileName = string.Join('_', name.Split(Path.GetInvalidFileNameChars()));
             var output = Path.Combine(SaveFolder, $"{fileName}-{DateTime.Now:yyyyMMdd-HHmmss}{ProfileLoader.Extension}");

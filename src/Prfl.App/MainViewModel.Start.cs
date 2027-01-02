@@ -8,7 +8,7 @@ namespace Prfl.App;
 /// <summary>A recording on the start page.</summary>
 public sealed partial record RecentRow(string Path, string Name, string Folder, string When)
 {
-    public static RecentRow For(string path, DateTime modified, DateTime now)
+    public static RecentRow For(string path, DateTime modified, DateTime now, string recordingsFolder)
     {
         var name = System.IO.Path.GetFileNameWithoutExtension(path);
         // New recordings are named after the program and the time. The time is easier to read as a date.
@@ -16,13 +16,13 @@ public sealed partial record RecentRow(string Path, string Name, string Folder, 
             && DateTime.TryParseExact(match.Groups[2].Value, "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var recorded))
             (name, modified) = (match.Groups[1].Value, recorded);
         var day = modified.Date == now.Date ? "Today" : modified.Date == now.Date.AddDays(-1) ? "Yesterday" : modified.ToString("d MMM yyyy");
-        return new RecentRow(path, name, ShortFolder(path), $"{day}, {modified:t}");
+        return new RecentRow(path, name, ShortFolder(path, recordingsFolder), $"{day}, {modified:t}");
     }
 
-    public static string ShortFolder(string path)
+    public static string ShortFolder(string path, string recordingsFolder)
     {
         var folder = System.IO.Path.GetDirectoryName(path) ?? "";
-        if (folder == MainViewModel.RecordingsFolder) return "Recordings folder";
+        if (folder == recordingsFolder) return "Recordings folder";
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return !OperatingSystem.IsWindows() && folder.StartsWith(home + "/", StringComparison.Ordinal) ? "~" + folder[home.Length..] : folder;
     }
@@ -47,9 +47,10 @@ public partial class MainViewModel
         if (HasProfile) return;
         var refresh = ++_startRefresh;
         var paths = Recent.Load().ToArray();
+        var recordingsFolder = SaveFolder;
         // A network drive can take a while to answer.
         var (rows, found) = await Task.Run(() => (
-            paths.Where(File.Exists).Select(p => RecentRow.For(p, File.GetLastWriteTime(p), DateTime.Now)).ToArray(), SamplyRunner.Find() is not null));
+            paths.Where(File.Exists).Select(p => RecentRow.For(p, File.GetLastWriteTime(p), DateTime.Now, recordingsFolder)).ToArray(), SamplyRunner.Find() is not null));
         // Recordings added in quick succession start several of these, and an older one can finish last.
         if (refresh != _startRefresh) return;
         NeedsSamply = !found;

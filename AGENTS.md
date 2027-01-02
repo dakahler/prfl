@@ -97,6 +97,10 @@ Running the app always uses the real data folder on macOS, even with another `HO
 - The Summary tab's list of changes ranks by difference times number of calls, and leaves out functions with fewer than 5 calls in either recording. It and the shares cover all threads, like the rest of that tab.
 - To see two real recordings compared, run `Real_recordings_can_be_compared` with `PRFL_COMPARE=new.prfl:old.prfl` and `PRFL_SCREENSHOTS`.
 
+## Settings
+
+`AppSettings` keeps what the user chooses in the settings window, in `settings.json`. Use `MainViewModel.SaveFolder` for the recordings folder, not `RecordingsFolder`, which is only the default. prfl's own data, such as `recent.json` and the views, always stays in the folder above that default. What the app remembers by itself belongs in `SavedViews`, including the open tabs.
+
 ## Importing
 
 `ProfileLoader.ImportAsync` looks at the content, not the extension, except for `.etl`. samply converts `perf.data` and `.etl`; `PerfScript` converts the text from `perf script` to samply's format. samply 0.13.1 only reads `.etl` on Windows.

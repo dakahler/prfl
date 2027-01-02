@@ -23,9 +23,10 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(null) { }
 
-    public MainWindow(RecentRecordings? recent, SourceSettings? source = null, SavedViews? views = null)
+    public MainWindow(RecentRecordings? recent, SourceSettings? source = null, SavedViews? views = null, AppSettings? settings = null)
     {
-        ViewModel = new MainViewModel(recent, source, views);
+        ViewModel = new MainViewModel(recent, source, views, settings);
+        _lastRecording.Rate = ViewModel.Settings.Rate;
         InitializeComponent();
         DataContext = ViewModel;
         ViewModel.PickExportPath = PickExportPath;
@@ -95,11 +96,23 @@ public partial class MainWindow : Window
     private void OnTabKey(object? sender, KeyEventArgs e)
     {
         var command = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
-        if (e.Key == Key.W && e.KeyModifiers == command && ViewModel.HasTabs) ViewModel.CloseTabCommand.Execute(null);
+        if (e.Key == Key.OemComma && e.KeyModifiers == command) OnSettings(sender, e);
+        else if (e.Key == Key.W && e.KeyModifiers == command && ViewModel.HasTabs) ViewModel.CloseTabCommand.Execute(null);
         else if (e.Key == Key.Tab && e.KeyModifiers is KeyModifiers.Control or (KeyModifiers.Control | KeyModifiers.Shift) && ViewModel.HasTabs)
             ViewModel.StepTab(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1);
         else return;
         e.Handled = true;
+    }
+
+    private async void OnSettings(object? sender, RoutedEventArgs e)
+    {
+        if (OwnedWindows.OfType<SettingsWindow>().Any()) return;
+        var settings = ViewModel.Settings;
+        var rate = settings.Rate;
+        await new SettingsWindow { DataContext = new SettingsForm(settings) }.ShowDialog(this);
+        // The recording window remembers the last rate, but a new choice here counts from now on.
+        if (settings.Rate != rate) _lastRecording.Rate = settings.Rate;
+        _ = ViewModel.RefreshStartAsync();
     }
 
     private void OnTabReleased(object? sender, PointerReleasedEventArgs e)
@@ -118,12 +131,12 @@ public partial class MainWindow : Window
     private async Task<string?> PickRecording(string title)
     {
         // The picker can only start in a folder that exists.
-        try { Directory.CreateDirectory(MainViewModel.RecordingsFolder); }
+        try { Directory.CreateDirectory(ViewModel.SaveFolder); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = title,
-            SuggestedStartLocation = await StorageProvider.TryGetFolderFromPathAsync(MainViewModel.RecordingsFolder),
+            SuggestedStartLocation = await StorageProvider.TryGetFolderFromPathAsync(ViewModel.SaveFolder),
             FileTypeFilter = [RecordingFiles],
         });
         return files is [var file] ? file.TryGetLocalPath() : null;
@@ -199,11 +212,11 @@ public partial class MainWindow : Window
         return menu;
     }
 
-    private static MenuItem RecentItem(string path, Func<Task> choose)
+    private MenuItem RecentItem(string path, Func<Task> choose)
     {
         var header = new StackPanel { Children = {
             new TextBlock { Text = Path.GetFileNameWithoutExtension(path) },
-            new TextBlock { Text = RecentRow.ShortFolder(path), Classes = { "caption" }, MaxWidth = 420, TextTrimming = TextTrimming.PathSegmentEllipsis, HorizontalAlignment = HorizontalAlignment.Left } } };
+            new TextBlock { Text = RecentRow.ShortFolder(path, ViewModel.SaveFolder), Classes = { "caption" }, MaxWidth = 420, TextTrimming = TextTrimming.PathSegmentEllipsis, HorizontalAlignment = HorizontalAlignment.Left } } };
         var item = new MenuItem { Header = header };
         ToolTip.SetTip(item, path);
         item.Click += async (_, _) => await choose();
@@ -289,7 +302,7 @@ public partial class MainWindow : Window
 
     private async void OnShowFolder(object? sender, RoutedEventArgs e)
     {
-        try { await Launcher.LaunchDirectoryInfoAsync(Directory.CreateDirectory(MainViewModel.RecordingsFolder)); }
+        try { await Launcher.LaunchDirectoryInfoAsync(Directory.CreateDirectory(ViewModel.SaveFolder)); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { ViewModel.Error = $"Couldn't open the recordings folder. {error.Message}"; }
     }
 

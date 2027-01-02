@@ -466,6 +466,33 @@ public class CallTreeTests
     }
 }
 
+public class AppSettingsTests
+{
+    [Fact]
+    public void Are_kept_and_survive_a_damaged_file()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(folder.FullName, "prfl", "settings.json");
+            var defaults = new AppSettings(path);
+            Assert.Equal((null, 8000, Appearance.System, false), (defaults.RecordingsFolder, defaults.Rate, defaults.Appearance, defaults.ReopensTabs));
+            Assert.False(File.Exists(path)); // Only looking changes nothing.
+            (defaults.RecordingsFolder, defaults.Rate, defaults.Appearance, defaults.ReopensTabs) = (folder.FullName, 4000, Appearance.Dark, true);
+            var loaded = new AppSettings(path);
+            Assert.Equal((folder.FullName, 4000, Appearance.Dark, true), (loaded.RecordingsFolder, loaded.Rate, loaded.Appearance, loaded.ReopensTabs));
+
+            // Values from a newer version, or changed by hand, don't spoil the others.
+            File.WriteAllText(path, """{"RecordingsFolder":"somewhere","Rate":3,"Appearance":"Sepia","ReopensTabs":true,"New":1}""");
+            loaded = new AppSettings(path);
+            Assert.Equal((null, 8000, Appearance.System, true), (loaded.RecordingsFolder, loaded.Rate, loaded.Appearance, loaded.ReopensTabs));
+            File.WriteAllText(path, "{");
+            Assert.Equal(8000, new AppSettings(path).Rate);
+        }
+        finally { folder.Delete(true); }
+    }
+}
+
 public class ComparisonTests
 {
     [Theory]

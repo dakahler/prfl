@@ -802,6 +802,104 @@ public class UiTests
     });
 
     [Fact]
+    public Task Settings_apply_at_once_and_are_kept() => InApp(async window =>
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        var (vm, home) = (window.ViewModel, folder.FullName);
+        try
+        {
+            Assert.Equal(MainViewModel.RecordingsFolder, vm.SaveFolder);
+            Click(window, "SettingsButton");
+            var dialog = Assert.IsType<SettingsWindow>(Assert.Single(window.OwnedWindows));
+            await Settle();
+            SaveScreenshot(dialog, "settings.png");
+            var form = (SettingsForm)dialog.DataContext!;
+            Assert.False(Find<Button>(dialog, "DefaultFolderButton").IsVisible);
+
+            var chosen = Path.Combine(home, "My recordings");
+            form.UseFolder(chosen + Path.DirectorySeparatorChar);
+            Assert.Equal((chosen, null), (vm.SaveFolder, form.Problem));
+            Assert.Empty(Directory.GetFileSystemEntries(chosen)); // Trying it out leaves nothing behind.
+            Assert.Equal("Recordings folder", RecentRow.ShortFolder(Path.Combine(chosen, "a.prfl"), vm.SaveFolder));
+            // A folder that can't be used is explained and not chosen.
+            var file = Path.Combine(home, "file");
+            await File.WriteAllTextAsync(file, "");
+            form.UseFolder(Path.Combine(file, "inside"));
+            Assert.StartsWith("prfl can't save files in ", form.Problem);
+            Assert.Equal(chosen, vm.SaveFolder);
+
+            Find<ComboBox>(dialog, "RateBox").SelectedItem = 2000;
+            Find<ComboBox>(dialog, "AppearanceBox").SelectedIndex = 2;
+            Assert.Equal(ThemeVariant.Dark, Application.Current!.RequestedThemeVariant);
+            await Settle();
+            SaveScreenshot(dialog, "settings-dark.png");
+            Assert.Equal((2000, Prfl.Core.Appearance.Dark), (vm.Settings.Rate, vm.Settings.Appearance));
+            Click(dialog, "DefaultFolderButton");
+            Assert.Equal((MainViewModel.RecordingsFolder, null), (vm.SaveFolder, form.Problem));
+            dialog.Close();
+            await Settle();
+            SaveScreenshot(window, "settings-after.png");
+
+            // If the folder is gone when recording, the message says what to do.
+            vm.Settings.RecordingsFolder = Path.Combine(file, "inside");
+            if (Prfl.Core.SamplyRunner.Find() is not null)
+            {
+                await vm.RecordAsync(new() { Program = file });
+                Assert.False(vm.IsRecording);
+                Assert.Contains("choose another one in the settings", vm.Error);
+            }
+        }
+        finally
+        {
+            Application.Current!.RequestedThemeVariant = ThemeVariant.Light;
+            folder.Delete(true);
+        }
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Tabs_can_be_opened_again_at_the_next_start(bool wanted) => await Session.Value.Dispatch(async () =>
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        string In(string name) => Path.Combine(folder.FullName, name);
+        MainWindow Show()
+        {
+            var window = new MainWindow(new Prfl.Core.RecentRecordings(In("recent.json")), null, new Prfl.Core.SavedViews(In("views")), new Prfl.Core.AppSettings(In("settings.json")));
+            window.Show();
+            return window;
+        }
+        var window = Show();
+        try
+        {
+            window.ViewModel.Settings.ReopensTabs = wanted;
+            foreach (var name in new[] { "a", "b", "c", "d" })
+            {
+                File.Move(WriteProfile(folder.FullName), In(name + ".prfl"));
+                await window.ViewModel.OpenAsync(In(name + ".prfl"));
+            }
+            window.ViewModel.SelectedTab = window.ViewModel.Tabs[2];
+            window.Close();
+            File.Delete(In("b.prfl"));
+
+            window = Show();
+            var vm = window.ViewModel;
+            var recent = vm.Recent.Load();
+            await vm.ReopenTabsAsync();
+            Assert.Equal(wanted ? ["a", "c", "d"] : [], vm.Tabs.Select(t => t.Name));
+            Assert.Equal(wanted ? "c" : null, vm.SelectedTab?.Name);
+            Assert.Null(vm.Error);
+            Assert.Equal(recent, vm.Recent.Load());
+        }
+        finally
+        {
+            window.Close();
+            folder.Delete(true);
+        }
+        return true;
+    }, TestContext.Current.CancellationToken);
+
+    [Fact]
     public Task Switching_tabs_is_quick() => InApp(async window =>
     {
         var vm = window.ViewModel;

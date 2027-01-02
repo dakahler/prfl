@@ -17,10 +17,16 @@ public partial class App : Application
             var window = new MainWindow(
                 new RecentRecordings(Path.Combine(folder, "recent.json"), MainViewModel.RecordingsFolder),
                 new SourceSettings(Path.Combine(folder, "source.json")),
-                new SavedViews(Path.Combine(folder, "Views")));
+                new SavedViews(Path.Combine(folder, "Views")),
+                new AppSettings(Path.Combine(folder, "settings.json")));
+            SettingsForm.Apply(window.ViewModel.Settings.Appearance);
             window.Opened += (_, _) => MacDockIcon.Set();
             desktop.MainWindow = window;
-            if (desktop.Args is [var path, ..]) window.Opened += async (_, _) => await window.ViewModel.OpenOrImportAsync(path);
+            window.Opened += async (_, _) =>
+            {
+                await window.ViewModel.ReopenTabsAsync();
+                if (desktop.Args is [var path, ..]) await window.ViewModel.OpenOrImportAsync(path);
+            };
         }
         base.OnFrameworkInitializationCompleted();
     }
