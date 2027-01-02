@@ -93,18 +93,18 @@
           <Border Classes="card" Padding="16,12" Margin="0,0,0,10">
             <DockPanel>
               <DockPanel DockPanel.Dock="Top">
-                <Button Name="StopButton" DockPanel.Dock="Right" Content="Stop recording" Classes="accent" VerticalAlignment="Top"
+                <Button Name="StopButton" DockPanel.Dock="Right" Content="{Binding StopLabel}" Classes="accent" VerticalAlignment="Top"
                         Command="{Binding $parent[Window].((app:MainViewModel)DataContext).StopCommand}"
                         IsVisible="{Binding $parent[Window].((app:MainViewModel)DataContext).CanStop}" IsEnabled="{Binding !HasEnded}" />
                 <StackPanel Orientation="Horizontal" Spacing="28">
                   <StackPanel MinWidth="150" MaxWidth="360">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                      <Ellipse Width="10" Height="10" Fill="{DynamicResource HighlightBrush}" VerticalAlignment="Center" IsVisible="{Binding !HasEnded}" />
+                      <Ellipse Width="10" Height="10" Fill="{DynamicResource HighlightBrush}" VerticalAlignment="Center" IsVisible="{Binding IsSampling}" />
                       <TextBlock Classes="heading" Text="{Binding Name}" TextTrimming="CharacterEllipsis" MaxWidth="330" ToolTip.Tip="{Binding Name}" />
                     </StackPanel>
                     <TextBlock Classes="caption" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,4,0,0" />
                   </StackPanel>
-                  <StackPanel MinWidth="80"><TextBlock Classes="caption" Text="Time" /><TextBlock Name="Clock" Classes="live" Text="{Binding Clock}" /></StackPanel>
+                  <StackPanel MinWidth="80"><TextBlock Classes="caption" Text="{Binding ClockLabel}" /><TextBlock Name="Clock" Classes="live" Text="{Binding Clock}" /></StackPanel>
                   <StackPanel MinWidth="70"><TextBlock Classes="caption" Text="CPU" /><TextBlock Classes="live" Text="{Binding Cpu}" /></StackPanel>
                   <StackPanel MinWidth="70"><TextBlock Classes="caption" Text="Average CPU" /><TextBlock Classes="live" Text="{Binding AverageCpu}" /></StackPanel>
                   <StackPanel MinWidth="100"><TextBlock Classes="caption" Text="Memory" /><TextBlock Classes="live" Text="{Binding Memory}" /></StackPanel>

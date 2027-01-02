@@ -1117,6 +1117,60 @@ public class RecordingStepTests
     }
 
     [Fact]
+    public async Task Recording_can_start_after_a_wait()
+    {
+        var samply = SamplyRunner.Find();
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("PRFL_WORKLOAD") is null || samply is null || !OperatingSystem.IsMacOS(), "Needs PRFL_WORKLOAD and samply, on macOS.");
+        var cancel = TestContext.Current.CancellationToken;
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var program = Compile(folder.FullName, ("main.c", """
+                #include <time.h>
+                #include <unistd.h>
+                static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+                __attribute__((noinline)) void startup(double end) { while (now() < end) ; }
+                __attribute__((noinline)) void work(double end) { while (now() < end) ; }
+                int main(int argc, char **argv) { alarm(20); startup(now() + 0.4); if (argc > 1) return 0; for (;;) work(now() + 0.01); }
+                """));
+            IRecording Start(double seconds, string arguments = "") => Recorder.Start(samply!,
+                new RecordingOptions { Program = program, Arguments = arguments, Delay = TimeSpan.FromSeconds(seconds) }, Path.Combine(folder.FullName, "a.prfl"));
+
+            var recording = Start(1);
+            Assert.InRange(recording.StartsIn!.Value.TotalSeconds, 0.1, 1);
+            await recording.Started;
+            Assert.Null(recording.StartsIn);
+            await Task.Delay(500, cancel);
+            recording.Stop();
+            string path;
+            try { path = await recording.WaitAsync(); }
+            catch (InvalidOperationException e) when (e.Message.Contains("samply setup")) { Assert.Skip("Needs \"samply setup\"."); return; }
+            var profile = await ProfileLoader.LoadAsync(path, cancel: cancel);
+            Assert.Contains(profile.Functions, f => f.Name == "work");
+            Assert.DoesNotContain(profile.Functions, f => f.Name == "startup");
+            await HasQuit(recording);
+            File.Delete(path);
+
+            // Stopping during the wait records nothing, and also asks the program to quit.
+            recording = Start(60);
+            recording.Stop();
+            await Assert.ThrowsAsync<OperationCanceledException>(recording.WaitAsync);
+            await HasQuit(recording);
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(Start(60, "quick").WaitAsync);
+            Assert.Contains("ended before recording started", error.Message);
+            Assert.False(File.Exists(path));
+        }
+        finally { folder.Delete(true); }
+
+        async Task HasQuit(IRecording recording)
+        {
+            for (var i = 0; i < 40 && RunningProcess.IsRunning(recording.ProcessId!.Value); i++) await Task.Delay(50, cancel);
+            Assert.False(RunningProcess.IsRunning(recording.ProcessId!.Value));
+        }
+    }
+
+    [Fact]
     public async Task Stopping_early_still_saves_the_recording()
     {
         var workload = Environment.GetEnvironmentVariable("PRFL_WORKLOAD");
@@ -1201,6 +1255,24 @@ public class RecordingStepTests
             string[] Calls(Profile p) => [.. p.Functions.Select(f => $"{f.Module} {f.Name} {p.CallsByFunction[f.Id].Count}").Order()];
             Assert.Contains(profile.Functions, f => f.Name == "mixed_speed");
             Assert.Equal(Calls(expected), Calls(profile));
+
+            // With a wait, wpr only starts after it. Stopping before that records nothing.
+            File.Delete(At("wpr.log"));
+            recording = Start(new RecordingOptions { Program = workload, Delay = TimeSpan.FromSeconds(0.5) });
+            while (recording.StartsIn is null && !recording.Started.IsCompleted) await Task.Delay(10, cancel);
+            Assert.NotNull(recording.ProcessId);
+            Assert.False(File.Exists(At("wpr.log")));
+            await recording.Started;
+            Assert.Null(recording.StartsIn);
+            Assert.Contains(await File.ReadAllLinesAsync(At("wpr.log"), cancel), l => l.StartsWith("-start"));
+            recording.Stop();
+            await recording.WaitAsync();
+            File.Delete(At("wpr.log"));
+            recording = Start(new RecordingOptions { Program = workload, Arguments = "quick", Delay = TimeSpan.FromMinutes(1) });
+            while (recording.StartsIn is null) await Task.Delay(10, cancel);
+            recording.Stop();
+            await Assert.ThrowsAsync<OperationCanceledException>(recording.WaitAsync);
+            Assert.False(File.Exists(At("wpr.log")));
 
             // A program that can't be started throws the recording away.
             File.Delete(At("wpr.log"));

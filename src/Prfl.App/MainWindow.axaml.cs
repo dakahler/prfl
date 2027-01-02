@@ -82,7 +82,8 @@ public partial class MainWindow : Window
         }
         e.Cancel = true;
         if (OwnedWindows.OfType<StopWindow>().Any()) return;
-        if (!await new StopWindow().ShowDialog<bool>(this)) return;
+        // Before it has started, there's nothing to save.
+        if (ViewModel.Live is not { IsWaiting: true } && !await new StopWindow().ShowDialog<bool>(this)) return;
         _closesAfterRecording = true;
         try
         {

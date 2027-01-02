@@ -8,7 +8,7 @@ namespace Prfl.Core;
 
 /// <summary>
 /// Controls wpr, the recorder that comes with Windows. It needs administrator rights, so this runs in a second copy
-/// of prfl. The two talk over a named pipe: the helper sends "ready", and after it receives "stop", "done". If
+/// of prfl. The two talk over a named pipe: after "start", the helper sends "ready", and after "stop", "done". If
 /// the pipe closes early, it throws the recording away.
 /// </summary>
 public static class WprHelper
@@ -16,7 +16,7 @@ public static class WprHelper
     /// <summary>The command-line argument that starts prfl as a helper.</summary>
     public const string Argument = "--wpr-helper";
 
-    internal const string Ready = "ready", ReadyAtDefaultRate = "ready-default-rate", Stop = "stop", Done = "done", Failed = "error ";
+    internal const string Start = "start", Ready = "ready", ReadyAtDefaultRate = "ready-default-rate", Stop = "stop", Done = "done", Failed = "error ";
 
     // The same events that samply records with xperf: samples and thread switches, each with a call stack.
     internal const string RecordingProfile = """
@@ -71,6 +71,8 @@ public static class WprHelper
         await pipe.ConnectAsync(10_000);
         using var reader = new StreamReader(pipe, leaveOpen: true);
         await using var writer = new StreamWriter(pipe, leaveOpen: true) { AutoFlush = true };
+
+        if (await reader.ReadLineAsync() != Start) return;
 
         var profilePath = Path.Combine(Path.GetTempPath(), $"prfl-{Guid.NewGuid():N}.wprp");
         var recording = false;

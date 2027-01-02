@@ -139,6 +139,66 @@ public class UiTests
     }
 
     [Fact]
+    public async Task A_recording_can_start_and_stop_by_itself()
+    {
+        var workload = Environment.GetEnvironmentVariable("PRFL_WORKLOAD");
+        Assert.SkipWhen(workload is null || Prfl.Core.SamplyRunner.Find() is null || !OperatingSystem.IsMacOS(), "Needs PRFL_WORKLOAD and samply, on macOS.");
+        await Session.Value.Dispatch(async () =>
+        {
+            var form = new RecordingForm { Program = workload!, DurationSeconds = 0.5m };
+            Assert.Equal((TimeSpan.Zero, TimeSpan.FromSeconds(0.5)), (form.ToOptions().Delay, form.ToOptions().Duration!.Value));
+            var folder = Directory.CreateTempSubdirectory();
+            var window = new MainWindow();
+            var vm = window.ViewModel;
+            vm.SaveFolder = folder.FullName;
+            window.Show();
+            var closed = false;
+            window.Closed += (_, _) => closed = true;
+            double Length() => vm.Profile!.Samples.Max(s => s.TimesMs[^1] - s.TimesMs[0]);
+            try
+            {
+                await vm.RecordAsync(form.ToOptions());
+                Assert.Null(vm.Error);
+                Assert.InRange(Length(), 200, 900);
+
+                form.DelaySeconds = 1.5m;
+                var recording = vm.RecordAsync(form.ToOptions());
+                var live = vm.Live!;
+                while (!live.IsWaiting) await Task.Delay(20);
+                Assert.Equal(("Starts in", "Cancel"), (live.ClockLabel, live.StopLabel));
+                Assert.Contains(live.Clock, new[] { "0:01", "0:02" });
+                await Settle();
+                SaveScreenshot(window, "waiting.png");
+                while (live is { IsWaiting: true }) await Task.Delay(20);
+                Assert.Equal(("Time", "Stop recording"), (live.ClockLabel, live.StopLabel));
+                await recording;
+                Assert.Null(vm.Error);
+                Assert.InRange(Length(), 400, 600); // samply would round up to a second.
+                Assert.Equal(2, vm.Tabs.Count);
+
+                // Closing the window during the wait has nothing to save, so it doesn't ask.
+                form.DelaySeconds = 60;
+                recording = vm.RecordAsync(form.ToOptions());
+                live = vm.Live!;
+                while (!live.IsWaiting) await Task.Delay(20);
+                window.Close();
+                Assert.Empty(window.OwnedWindows);
+                await recording;
+                await Settle();
+                Assert.True(closed);
+                Assert.Null(vm.Error);
+                Assert.Equal(2, Directory.GetFiles(folder.FullName, "*.prfl").Length);
+            }
+            finally
+            {
+                if (!closed) window.Close();
+                folder.Delete(true);
+            }
+            return true;
+        }, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
     public async Task Closing_the_window_asks_to_save_the_recording()
     {
         var workload = Environment.GetEnvironmentVariable("PRFL_WORKLOAD");

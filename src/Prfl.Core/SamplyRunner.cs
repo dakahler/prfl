@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -12,6 +13,13 @@ public sealed record RecordingOptions
     public int? AttachPid { get; init; }
     public string? AttachName { get; init; }
     public int RateHz { get; init; } = 8000;
+    /// <summary>How long the program runs before recording starts.</summary>
+    public TimeSpan Delay { get; init; }
+    /// <summary>
+    /// How long to record, or null for no limit. Whoever starts the recording has to stop it after this time. samply
+    /// only notices that once per second when it's attached, so it also gets the limit.
+    /// </summary>
+    public TimeSpan? Duration { get; init; }
     /// <summary>Downloads symbols for Windows system libraries from Microsoft. Only used on Windows.</summary>
     public bool UseMicrosoftSymbolServer { get; init; }
 }
@@ -24,6 +32,7 @@ public sealed partial class SamplyRunner : IRecording
     private readonly string _outputPath;
     private readonly IProgress<string>? _status;
     private readonly StringBuilder _log = new();
+    private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _stops;
     private string? _programPath;
 
@@ -59,7 +68,12 @@ public sealed partial class SamplyRunner : IRecording
             "record", "--save-only", "--rate", options.RateHz.ToString(), "--output", outputPath,
         ];
         if (options.AttachPid is { } pid)
+        {
             args.AddRange(["--pid", pid.ToString()]);
+            // samply takes no more samples then, but still waits to be stopped. When it starts the program itself, its
+            // time begins before the program does, so the recording would be too short.
+            if (options.Duration is { } duration) args.AddRange(["--duration", duration.TotalSeconds.ToString(CultureInfo.InvariantCulture)]);
+        }
         else
             args.AddRange(["--", options.Program ?? throw new ArgumentException("No program to record."),
                 .. SplitArguments(options.Arguments)]);
@@ -79,6 +93,7 @@ public sealed partial class SamplyRunner : IRecording
         runner._process.Start();
         runner._process.BeginErrorReadLine();
         runner._process.BeginOutputReadLine();
+        _ = runner.WatchStartAsync();
         return runner;
     }
 
@@ -101,7 +116,8 @@ public sealed partial class SamplyRunner : IRecording
         }
     }
 
-    public Task Started => Task.CompletedTask;
+    public Task Started => _started.Task;
+    public TimeSpan? StartsIn => null;
     // samply starts the program itself, and doesn't say which process it is.
     public int? ProcessId => _options.AttachPid ?? (ProcessActivity.Children(_process.Id) is [var child, ..] ? child : null);
     public string? Warning { get; private set; }
@@ -148,7 +164,22 @@ public sealed partial class SamplyRunner : IRecording
         if (_options.AttachPid is null)
             Process.Start(new ProcessStartInfo("pkill") { ArgumentList = { _stops switch { 1 => "-INT", 2 => "-TERM", _ => "-KILL" }, "-P", _process.Id.ToString() } })?.Dispose();
         else
-            _ = Kill(_process.Id, 2);
+            Interrupt(_process.Id);
+    }
+
+    /// <summary>Asks a program to quit, like Ctrl+C.</summary>
+    internal static void Interrupt(int pid) => _ = Kill(pid, 2);
+
+    // When attaching, samply says that it has begun. Before that, macOS may be asking the user for permission.
+    private async Task WatchStartAsync()
+    {
+        var exit = _process.WaitForExitAsync();
+        while (!exit.IsCompleted && !_started.Task.IsCompleted)
+        {
+            if (_options.AttachPid is null && ProcessId is not null) break;
+            await Task.WhenAny(exit, _started.Task, Task.Delay(20));
+        }
+        _started.TrySetResult();
     }
 
     /// <summary>
@@ -164,6 +195,7 @@ public sealed partial class SamplyRunner : IRecording
     {
         if (e.Data is null) return;
         ReadProgramPath(); // samply says when it has attached.
+        if (_options.AttachPid is not null && e.Data.StartsWith("Profiling ", StringComparison.Ordinal)) _started.TrySetResult();
         lock (_log)
         {
             _log.AppendLine(e.Data);

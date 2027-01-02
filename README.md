@@ -74,6 +74,15 @@ Copies stay in `~/Library/Application Support/prfl/Copies` until you delete them
 
 To record a release build of your own app, you can also sign it with the `com.apple.security.get-task-allow` entitlement. Don't ship that build: Apple doesn't notarize it.
 
+### Start and stop by itself
+
+Two boxes in the recording window take a time in seconds. Leave them empty to record right away, until the program ends or you stop it.
+
+- **Seconds to wait before recording:** the program runs normally until then, so you can skip its startup or get it ready. prfl shows how much time is left, and **Cancel** stops without saving anything.
+- **Seconds to record:** the recording then stops as if you had chosen **Stop recording**. On macOS, this also asks a program that prfl started to quit. Use the same time for recordings that you want to [compare](#compare-two-recordings).
+
+On Windows, the wait begins after you've given permission. On macOS, prfl attaches to the program after the wait, so the [setup for attaching](#set-up) applies, and other programs that it runs aren't recorded.
+
 ### While recording
 
 prfl shows the time, a graph of the program's CPU use over the last minute, its memory and its number of threads. 100% CPU means one core is fully busy, so a program with several busy threads can go above that. On macOS, this includes other programs that a program you start runs. If another recording is open, you can keep exploring it.

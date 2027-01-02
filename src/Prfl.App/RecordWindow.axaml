@@ -49,6 +49,17 @@
       </Border>
       <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding CopyStatus}" IsVisible="{Binding CopyStatus, Converter={x:Static ObjectConverters.IsNotNull}}" />
       <CheckBox Content="Show system processes" IsChecked="{Binding ShowSystemProcesses}" />
+    </StackPanel>
+    <StackPanel Spacing="4">
+      <Grid ColumnDefinitions="*,14,*" RowDefinitions="Auto,4,Auto">
+        <TextBlock Name="DelayLabel" Classes="caption" Text="Seconds to wait before recording" />
+        <NumericUpDown Name="DelayBox" Grid.Row="2" Value="{Binding DelaySeconds}" Minimum="0" Maximum="86400" ClipValueToMinMax="True" FormatString="0.###" PlaceholderText="Start right away"
+                       AutomationProperties.LabeledBy="{Binding #DelayLabel}" />
+        <TextBlock Name="DurationLabel" Grid.Column="2" Classes="caption" Text="Seconds to record" />
+        <NumericUpDown Name="DurationBox" Grid.Column="2" Grid.Row="2" Value="{Binding DurationSeconds}" Minimum="0" Maximum="86400" ClipValueToMinMax="True" FormatString="0.###" PlaceholderText="Until it ends or you stop it"
+                       AutomationProperties.LabeledBy="{Binding #DurationLabel}" />
+      </Grid>
+      <TextBlock Classes="caption" TextWrapping="Wrap" Text="The program runs during the wait, so you can skip its startup." />
       <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding NeedsSamplySetup}"
                  Text="On macOS, samply has to be signed once before attaching. The README explains how, under “Set up”. macOS may also ask for permission." />
     </StackPanel>

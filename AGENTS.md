@@ -40,8 +40,8 @@ Then try the published `prfl.exe` by hand: start a program, attach to one, stop 
 
 `Recorder` picks the implementation: `WprRecording` on Windows, `SamplyRunner` elsewhere. In order, `WprRecording`:
 
-1. Starts `prfl.exe --wpr-helper <pipe> <trace> <rate>` with administrator rights. `Program.Main` hands this to `WprHelper`. The two talk over a named pipe: `ready`, then `stop`, then `done`, or `error …`. If the pipe closes early, the helper cancels the recording.
-2. Waits for `ready`, then starts the program with normal rights, or finds the process to attach to.
+1. Starts `prfl.exe --wpr-helper <pipe> <trace> <rate>` with administrator rights. `Program.Main` hands this to `WprHelper`. The two talk over a named pipe: `start`, then `ready`, then `stop`, then `done`, or `error …`. If the pipe closes early, the helper cancels the recording.
+2. Sends `start` and waits for `ready`, then starts the program with normal rights, or finds the process to attach to. With a delay, the program starts first, and `start` is sent after the wait.
 3. On stop or exit, has the helper save the trace, then runs `samply import <trace> --save-only --output <file> --pid <id>`.
 4. Corrects the start time, because samply writes the time of the import.
 5. Adds function names with `ProfileLoader.AddNamesAsync`. This runs `samply load --no-open`, asks its local server for the names, and writes `.syms.json`. macOS recordings use this step too.
@@ -74,7 +74,9 @@ samply reads the code of the program it attaches to. If the program has changed 
 
 On macOS, `ProfilableCopy` makes copies of apps with the hardened runtime that can be recorded. The copy keeps the mark that macOS gives downloads, and still opens if the original was allowed before. Don't remove that mark, and don't copy the original's entitlements: macOS doesn't start an app that claims some of them without the developer's signature.
 
-The panel shown while recording (`LiveRecording`) asks the system about the program four times a second through `ProcessActivity`. The clock starts when `IRecording.ProcessId` is known. Windows may refuse access to a program with administrator rights, and the panel then says so. On Windows it doesn't count programs that the recorded one starts.
+The panel shown while recording (`LiveRecording`) asks the system about the program four times a second through `ProcessActivity`. The clock starts when `IRecording.Started` has completed and `ProcessId` is known. Windows may refuse access to a program with administrator rights, and the panel then says so. On Windows it doesn't count programs that the recorded one starts.
+
+With a delay, `DelayedRecording` starts the program on macOS and attaches samply after the wait. `MainViewModel.StopAfterAsync` ends a recording with a fixed time. When attached, samply 0.13.1 only notices that it should stop once per second, so it also gets `--duration`. That alone isn't enough: samply then stops sampling, but waits for the program to end or for a signal.
 
 **Stop recording** asks a program that prfl started on macOS to quit (SIGINT). A second click sends SIGTERM and a third SIGKILL, and samply saves the recording each time. Closing the window while recording asks first (`StopWindow`).
 

@@ -12,7 +12,7 @@ namespace Prfl.Core;
 /// </summary>
 internal sealed class WprRecording : IRecording
 {
-    private const int PermissionDenied = 1223, NeedsAdministrator = 740;
+    private const int PermissionDenied = 1223;
 
     private readonly string _samply;
     private readonly RecordingOptions _options;
@@ -22,6 +22,7 @@ internal sealed class WprRecording : IRecording
     private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _stop = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task<string> _work;
+    private volatile Countdown? _countdown;
 
     /// <param name="startHelper">Starts a <see cref="WprHelper"/> with these arguments. The task completes when it exits.</param>
     public WprRecording(string samply, RecordingOptions options, string outputPath, IProgress<string>? status, Func<string[], Task> startHelper)
@@ -31,6 +32,7 @@ internal sealed class WprRecording : IRecording
     }
 
     public Task Started => _started.Task;
+    public TimeSpan? StartsIn => _started.Task.IsCompleted ? null : _countdown?.Remaining;
     public int? ProcessId { get; private set; }
     public string? Warning { get; private set; }
     public Task<string> WaitAsync() => _work;
@@ -108,19 +110,29 @@ internal sealed class WprRecording : IRecording
         using var reader = new StreamReader(pipe, leaveOpen: true);
         await using var writer = new StreamWriter(pipe, leaveOpen: true) { AutoFlush = true };
 
+        // Leaving this method closes the pipe. The helper then stops, and throws away what it has recorded.
+        Process? early = null;
+        if (_options.Delay > TimeSpan.Zero)
+        {
+            // Permission comes first, so that the question doesn't appear in the middle of the wait.
+            early = Recorder.FindOrLaunch(_options);
+            ProcessId = early.Id;
+            _countdown = new Countdown(_options.Delay);
+            await _countdown.WaitAsync(early, _stop.Task);
+        }
+        await writer.WriteLineAsync(WprHelper.Start);
         var atDefaultRate = await Reply(reader.ReadLineAsync()) == WprHelper.ReadyAtDefaultRate;
-        // Leaving this method closes the pipe, and the helper then throws the recording away.
-        if (_stop.Task.IsCompleted) throw new InvalidOperationException("It was stopped before it had started.");
+        if (_stop.Task.IsCompleted) throw new OperationCanceledException();
 
         var startTime = DateTimeOffset.Now;
-        using var target = _options.AttachPid is { } attachPid ? Find(attachPid) : Launch();
+        using var target = early ?? Recorder.FindOrLaunch(_options);
         _status?.Report(atDefaultRate
             ? "Recording at 1,000 samples per second, because this version of Windows can't go faster…" : "Recording…");
         ProcessId = target.Id;
         _started.TrySetResult();
 
         var reply = reader.ReadLineAsync();
-        await Task.WhenAny(_stop.Task, Exit(target), reply);
+        await Task.WhenAny(_stop.Task, Recorder.WaitForExitAsync(target), reply);
         if (!reply.IsCompleted)
         {
             _status?.Report("Finishing the recording…");
@@ -136,32 +148,6 @@ internal sealed class WprRecording : IRecording
             var text when text.StartsWith(WprHelper.Failed, StringComparison.Ordinal) => throw new InvalidOperationException(text[WprHelper.Failed.Length..]),
             var text => text,
         };
-
-        static async Task Exit(Process process)
-        {
-            try { await process.WaitForExitAsync(); }
-            // Windows doesn't let us watch programs with more rights. Those are recorded until Stop is pressed.
-            catch (Win32Exception) { await Task.Delay(Timeout.Infinite); }
-        }
-    }
-
-    private static Process Find(int pid)
-    {
-        try { return Process.GetProcessById(pid); }
-        catch (ArgumentException) { throw new InvalidOperationException("The program is no longer running."); }
-    }
-
-    private Process Launch()
-    {
-        var info = new ProcessStartInfo(_options.Program ?? throw new ArgumentException("No program to record."), SamplyRunner.SplitArguments(_options.Arguments))
-        {
-            WorkingDirectory = _options.WorkingDirectory ?? "",
-        };
-        try { return Process.Start(info)!; }
-        catch (Win32Exception e) when (e.NativeErrorCode == NeedsAdministrator)
-        {
-            throw new InvalidOperationException("This program needs administrator rights. Start it yourself, then attach to it.");
-        }
     }
 
     private async Task Import(string tracePath, int pid)

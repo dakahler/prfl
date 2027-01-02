@@ -12,7 +12,7 @@ namespace Prfl.App;
 
 public sealed partial class RecordingForm : ObservableObject
 {
-    [ObservableProperty] private bool _attach;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(NeedsSamplySetup))] private bool _attach;
     [ObservableProperty] private string _program = "";
     [ObservableProperty] private string _arguments = "";
     [ObservableProperty] private string _workingDirectory = "";
@@ -21,12 +21,20 @@ public sealed partial class RecordingForm : ObservableObject
     [ObservableProperty] private IReadOnlyList<RunningProcess> _processes = [];
     [ObservableProperty] private RunningProcess? _selectedProcess;
     [ObservableProperty] private int _rate = 8000;
+    /// <summary>Seconds to wait before recording, and to record. Empty or 0 means no wait and no limit.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(NeedsSamplySetup))] private decimal? _delaySeconds;
+    [ObservableProperty] private decimal? _durationSeconds;
     [ObservableProperty] private bool _useSymbolServer;
     [ObservableProperty] private string? _problem;
 
     public IReadOnlyList<int> Rates => AppSettings.Rates;
     public bool IsWindows => OperatingSystem.IsWindows();
-    public bool NeedsSamplySetup { get; } = OperatingSystem.IsMacOS() && !SamplyRunner.IsBundled;
+    private static readonly bool UsesOwnSamply = OperatingSystem.IsMacOS() && !SamplyRunner.IsBundled;
+    // After a wait, samply attaches to the program.
+    public bool NeedsSamplySetup => UsesOwnSamply && (Attach || Delay > TimeSpan.Zero);
+
+    private TimeSpan Delay => TimeSpan.FromSeconds((double)(DelaySeconds ?? 0));
+    private TimeSpan? Duration => DurationSeconds is > 0 and { } seconds ? TimeSpan.FromSeconds((double)seconds) : null;
     public bool CannotSample { get; init; } = Recorder.CannotSample;
 
     /// <summary>Where copies of protected apps go.</summary>
@@ -117,10 +125,10 @@ public sealed partial class RecordingForm : ObservableObject
     }
 
     public RecordingOptions ToOptions() => Attach
-        ? new RecordingOptions { AttachPid = SelectedProcess!.Id, AttachName = SelectedProcess.Name, RateHz = Rate, UseMicrosoftSymbolServer = UseSymbolServer }
+        ? new RecordingOptions { AttachPid = SelectedProcess!.Id, AttachName = SelectedProcess.Name, Delay = Delay, Duration = Duration, RateHz = Rate, UseMicrosoftSymbolServer = UseSymbolServer }
         : new RecordingOptions
         {
-            Program = Path.GetFullPath(Program), Arguments = Arguments, RateHz = Rate, UseMicrosoftSymbolServer = UseSymbolServer,
+            Program = Path.GetFullPath(Program), Arguments = Arguments, Delay = Delay, Duration = Duration, RateHz = Rate, UseMicrosoftSymbolServer = UseSymbolServer,
             WorkingDirectory = WorkingDirectory.Length > 0 ? WorkingDirectory : Path.GetDirectoryName(Path.GetFullPath(Program)),
         };
 }

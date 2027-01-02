@@ -506,7 +506,7 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
             OnPropertyChanged(name);
     }
 
-    /// <summary>The last recording that was started. Completes when its result has been loaded, or it has failed. Says whether it was saved.</summary>
+    /// <summary>The last recording that was started. Completes when its result has been loaded, or it has failed. False if it failed.</summary>
     public Task<bool> Recording { get; private set; } = Task.FromResult(false);
 
     public Task RecordAsync(RecordingOptions options) => IsRecording ? Recording : Recording = RecordNowAsync(options);
@@ -531,13 +531,16 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
             var name = options.Program is { } program ? Path.GetFileNameWithoutExtension(program) : options.AttachName ?? $"pid-{options.AttachPid}";
             var fileName = string.Join('_', name.Split(Path.GetInvalidFileNameChars()));
             var output = Path.Combine(SaveFolder, $"{fileName}-{DateTime.Now:yyyyMMdd-HHmmss}{ProfileLoader.Extension}");
-            var live = new LiveRecording(name) { FillsWindow = !HasProfile };
+            var live = new LiveRecording(name) { FillsWindow = !HasProfile, Duration = options.Duration };
             _recording = Recorder.Start(samply, options, output, new Progress<string>(text => live.Status = text));
             IsRecording = CanStop = true;
             _stopRequests = 0;
             Live = live;
-            _stopEndsProgram = options.AttachPid is null && !OperatingSystem.IsWindows();
-            _ = WatchAsync(live, _recording, withChildren: options.AttachPid is null, watching.Token);
+            // After a wait, prfl attaches to the program, although it also started it.
+            var isAttached = options.AttachPid is not null || options.Delay > TimeSpan.Zero;
+            _stopEndsProgram = !isAttached && !OperatingSystem.IsWindows();
+            _ = WatchAsync(live, _recording, withChildren: !isAttached, watching.Token);
+            if (options.Duration is { } length) _ = StopAfterAsync(live, _recording, length, watching.Token);
             var saved = await _recording.WaitAsync();
             CanStop = false;
             live.HasEnded = true;
@@ -558,6 +561,8 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
             if (problems.Count > 0) Error = string.Join("\n", problems);
             return true;
         }
+        // The user stopped it before it started, so there's nothing to say or save.
+        catch (OperationCanceledException) { return true; }
         catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
             Error = $"Recording failed. {e.Message}";
@@ -570,6 +575,18 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
             _recording = null;
             Live = null;
         }
+    }
+
+    private async Task StopAfterAsync(LiveRecording live, IRecording recording, TimeSpan duration, CancellationToken cancel)
+    {
+        try
+        {
+            await recording.Started.WaitAsync(cancel);
+            await Task.Delay(duration, cancel);
+        }
+        catch (OperationCanceledException) { return; }
+        // Stopping twice would insist that the program quits.
+        if (!live.HasEnded && _stopRequests == 0) Stop();
     }
 
     private async Task WatchAsync(LiveRecording live, IRecording recording, bool withChildren, CancellationToken cancel)
@@ -587,7 +604,7 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
         if (!_stopEndsProgram)
         {
             live.HasEnded = true;
-            live.Status = "Finishing the recording…";
+            live.Status = live.IsWaiting ? "Canceling…" : "Finishing the recording…";
             return;
         }
         // A program that's asked to quit is recorded until it does. It may ignore that, or ask the user something first.
