@@ -38,7 +38,7 @@ public sealed partial class MainViewModel
     [ObservableProperty] private IReadOnlyList<FunctionRow> _changedFunctions = [];
     private ProfileSummary? _summary;
 
-    private void SetSummary(Profile profile, ProfileSummary summary)
+    private void SetSummary(ProfileSummary summary)
     {
         _summary = summary;
         ShowSummary();

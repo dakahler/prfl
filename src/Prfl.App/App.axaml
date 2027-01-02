@@ -69,6 +69,22 @@
       <Setter Property="MinHeight" Value="26" />
       <Setter Property="Padding" Value="8,3" />
     </Style>
+    <!-- The open recordings. -->
+    <Style Selector="TabStrip.files TabStripItem">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="Padding" Value="12,0,2,0" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}" />
+    </Style>
+    <Style Selector="TabStrip.files TabStripItem /template/ Border#PART_SelectedPipe"><Setter Property="Opacity" Value="0" /></Style>
+    <Style Selector="TabStrip.files TabStripItem:selected">
+      <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+    </Style>
     <Style Selector="Border.swatch">
       <Setter Property="Width" Value="11" />
       <Setter Property="Height" Value="11" />

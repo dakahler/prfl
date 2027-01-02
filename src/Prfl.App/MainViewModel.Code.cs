@@ -159,8 +159,8 @@ public sealed partial class MainViewModel
         try
         {
             await ProfileLoader.RefreshNamesAsync(samply, path);
-            if (path != _path) return; // Another recording was opened in the meantime.
-            await OpenAsync(path);
+            if (path != _path) return; // Another recording is shown by now.
+            await OpenAsync(path, reload: true);
             SelectedFunction = _allFunctions.FirstOrDefault(f => (f.Name, f.Module) == (function.Name, function.Module));
             ViewIndex = CodeTab;
             if (CanRefreshLines) Error = "The line numbers couldn't be looked up, because the program was moved or has changed since the recording.";

@@ -55,6 +55,9 @@ public partial class MainWindow : Window
         Timeline.TimeOpened += ViewModel.SelectFrameAt;
         Timeline.CallOpened += _ => ViewModel.ViewIndex = MainViewModel.HistogramTab;
         AddHandler(DragDrop.DropEvent, OnDrop);
+        // Before the focused control gets them, because Tab moves the focus.
+        AddHandler(KeyDownEvent, OnTabKey, RoutingStrategies.Tunnel);
+        FileTabs.AddHandler(PointerReleasedEvent, OnTabReleased, RoutingStrategies.Bubble, handledEventsToo: true);
         ViewModel.Recent.Changed += () => _ = ViewModel.RefreshStartAsync();
         // Recordings may have been deleted, or samply installed, while another app was in front.
         Activated += (_, _) => _ = ViewModel.RefreshStartAsync();
@@ -87,6 +90,24 @@ public partial class MainWindow : Window
             if (await ViewModel.Recording) Close();
         }
         finally { _closesAfterRecording = false; }
+    }
+
+    private void OnTabKey(object? sender, KeyEventArgs e)
+    {
+        var command = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        if (e.Key == Key.W && e.KeyModifiers == command && ViewModel.HasTabs) ViewModel.CloseTabCommand.Execute(null);
+        else if (e.Key == Key.Tab && e.KeyModifiers is KeyModifiers.Control or (KeyModifiers.Control | KeyModifiers.Shift) && ViewModel.HasTabs)
+            ViewModel.StepTab(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1);
+        else return;
+        e.Handled = true;
+    }
+
+    private void OnTabReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        // Like in a browser, moving away before letting go changes nothing.
+        if (e.InitialPressMouseButton == MouseButton.Middle
+            && (e.Source as Visual)?.FindAncestorOfType<TabStripItem>(includeSelf: true) is { DataContext: RecordingTab tab } item
+            && new Rect(item.Bounds.Size).Contains(e.GetPosition(item))) ViewModel.CloseTabCommand.Execute(tab);
     }
 
     private async void OnOpen(object? sender, RoutedEventArgs e)
@@ -164,7 +185,7 @@ public partial class MainWindow : Window
     private MenuFlyout BuildCompareMenu()
     {
         var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
-        var open = ViewModel.Profile?.Path;
+        var open = ViewModel.SelectedTab?.Path;
         foreach (var path in ViewModel.Recent.Load().Where(p => p != open && p != ViewModel.BaselinePath)) menu.Items.Add(RecentItem(path, () => ViewModel.CompareAsync(path)));
         if (menu.Items.Count > 0) menu.Items.Add(new Separator());
         void Add(string text, Func<Task> choose)

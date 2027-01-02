@@ -189,25 +189,41 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
             Error = imported.Warning ?? (profile.IsMostlyUnnamed ? imported.NoNamesHelp : Error);
     }
 
+    /// <summary>Opens a recording in a new tab, or shows its tab if it's open already.</summary>
+    /// <param name="reload">Reads it again even if it's open.</param>
+    /// <param name="into">A tab to use for it instead of a new one.</param>
     /// <returns>Whether it was opened. If not, <see cref="Error"/> says why.</returns>
-    public async Task<bool> OpenAsync(string path, bool isNewRecording = false, bool saveSystemNames = false)
+    public async Task<bool> OpenAsync(string path, bool isNewRecording = false, bool saveSystemNames = false, bool reload = false, RecordingTab? into = null)
     {
         path = ProfileLoader.ProfileFor(path);
         Error = null;
+        // Without names, look again: the file with them may have been added since.
+        if (!reload && FindTab(path) is { } open && open.Modified == File.GetLastWriteTimeUtc(path) && open.Profile.IsSymbolicated)
+        {
+            SelectedTab = open;
+            Recent.Add(path);
+            return true;
+        }
         IsBusy = true;
         Status = $"Loading {Path.GetFileName(path)}…";
         try
         {
+            var modified = File.GetLastWriteTimeUtc(path);
             var profile = await ProfileLoader.LoadAsync(path, isNewRecording || saveSystemNames);
             var (loops, summary) = await Task.Run(() => (LoopFinder.Find(profile), ProfileSummary.Build(profile)));
             var name = await Task.Run(() => SavedViews.NameFor(path));
             var baseline = await LoadSavedBaselineAsync(profile, name);
-            // This may be the recording that's already open.
-            SaveView();
-            SetProfile(profile, loops, summary);
-            _viewName = name;
-            if (baseline is not null) SetBaseline(baseline);
-            if (Views.Load<RecordingView>(name) is { } view) RestoreView(profile, view);
+            // This may be a recording that's already open, and its view may have changed in the meantime.
+            LeaveTab();
+            var tab = FindTab(path) ?? (into is not null && Tabs.Contains(into) ? into : null)
+                ?? new RecordingTab(path) { Profile = profile, Loops = loops, Summary = summary, ViewName = name, Modified = modified };
+            (tab.Path, tab.Profile, tab.Loops, tab.Summary, tab.ViewName, tab.Modified) = (path, profile, loops, summary, name, modified);
+            tab.Comparison = baseline;
+            tab.View = Views.Load<RecordingView>(name);
+            tab.Error = profile.IsSymbolicated ? null : "This recording has no function names. If it came from somewhere else, put its .syms.json file next to it.";
+            // What was shown has been saved, and the tab may have another recording now.
+            _tab = null;
+            ShowTab(tab);
             // Make room for a recording that was opened while making another.
             if (!isNewRecording && Live is { FillsWindow: true } live)
             {
@@ -231,43 +247,48 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
         }
     }
 
-    private void SetProfile(Profile profile, IReadOnlyList<ProgramLoop> loops, ProfileSummary summary)
+    /// <summary>Shows a recording with nothing selected, or the start page if there's none.</summary>
+    private void SetProfile(RecordingTab? tab)
     {
+        var profile = tab?.Profile;
         // Functions are numbered differently in each recording.
         SelectedFunction = null;
         _choice = new();
         _profile = profile;
         _loading = true;
-        SetPath(profile.Path);
-        Status = Describe(profile);
-        if (!profile.IsSymbolicated)
-            Error = "This recording has no function names. If it came from somewhere else, put its .syms.json file next to it.";
-        Threads = [new ThreadChoice("All threads", null),
+        SetPath(tab?.Path ?? "");
+        Status = profile is null ? "No recording open." : Describe(profile);
+        Error = tab?.Error;
+        Threads = profile is null ? [] : [new ThreadChoice("All threads", null),
             .. profile.Threads.OrderByDescending(t => t.SampleCount).Select(t => new ThreadChoice(t.Display, t.Id))];
-        SelectedThread = Threads[0];
+        SelectedThread = Threads.FirstOrDefault();
         Search = "";
         TimelineRange = null;
         _loading = false;
         // Nothing is selected yet, so the histogram would be empty.
         TimelineView = null;
-        SetBaseline(null);
-        PossibleLoops = loops;
-        Loop = loops.FirstOrDefault();
-        SetSummary(profile, summary);
+        SetBaseline(tab?.Comparison);
+        PossibleLoops = tab?.Loops ?? [];
+        Loop = PossibleLoops.FirstOrDefault();
+        _summary = tab?.Summary;
+        // Otherwise, restoring the view does these. They take a while for large recordings.
+        var isNew = tab?.View is null;
+        if (isNew) ShowSummary();
         ViewIndex = TimelineTab;
         OnPropertyChanged(nameof(HasProfile));
         OnPropertyChanged(nameof(Profile));
         ViewTimelineCommand.NotifyCanExecuteChanged();
         ExportCommand.NotifyCanExecuteChanged();
         SaveAsCommand.NotifyCanExecuteChanged();
-        RebuildFunctions();
+        if (profile is null) (_allFunctions, Functions) = ([], []);
+        else if (isNew) RebuildFunctions();
     }
 
     private void SetPath(string path)
     {
         _path = path;
         OnPropertyChanged(nameof(OwnName));
-        Title = $"{Path.GetFileName(path)} – prfl";
+        Title = path.Length == 0 ? "prfl" : $"{Path.GetFileName(path)} – prfl";
     }
 
     private bool CanSave => HasProfile && !IsBusy;
@@ -275,13 +296,17 @@ public sealed partial class MainViewModel(RecentRecordings? recent = null, Sourc
     [RelayCommand(CanExecute = nameof(CanSave))]
     private async Task SaveAs()
     {
-        if (PickSavePath is null || await PickSavePath(Path.GetFileName(_path)) is not { } destination) return;
+        if (_tab is not { } tab || PickSavePath is null || await PickSavePath(Path.GetFileName(tab.Path)) is not { } destination) return;
         Error = null;
         IsBusy = true;
         try
         {
-            await ProfileLoader.SaveCopyAsync(_path, destination);
-            SetPath(destination);
+            await ProfileLoader.SaveCopyAsync(tab.Path, destination);
+            // If the file that was replaced is open too, its tab would show something that no longer exists.
+            if (FindTab(destination) is { } replaced && replaced != tab) CloseTab(replaced);
+            tab.Path = destination;
+            tab.Modified = File.GetLastWriteTimeUtc(destination);
+            if (tab == _tab) SetPath(destination);
             Recent.Add(destination);
             Status = $"Saved to {destination}";
         }

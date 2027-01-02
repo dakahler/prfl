@@ -53,7 +53,6 @@ public sealed record RecordingView
 public sealed partial class MainViewModel
 {
     private readonly List<int> _stackToggles = [];
-    private string? _viewName;
     private bool _sorting;
 
     public SavedViews Views { get; } = views ?? new SavedViews();
@@ -65,7 +64,7 @@ public sealed partial class MainViewModel
     /// <summary>Remembers how the open recording is shown, for the next time it's opened.</summary>
     public void SaveView()
     {
-        if (_profile is null || _viewName is null) return;
+        if (_profile is null || _tab is not { } tab) return;
         var view = new RecordingView
         {
             Tab = ViewIndex, Thread = ShownThreadId, IncludeRecursive = IncludeRecursive, Search = Search, LogScale = LogScale,
@@ -76,7 +75,8 @@ public sealed partial class MainViewModel
             ChosenLoop = Loop is { } loop && loop != PossibleLoops.FirstOrDefault() ? Named(_profile.Functions[loop.FunctionId]) : null, LoopThread = Loop?.ThreadId ?? 0,
         };
         CaptureWindow?.Invoke(view);
-        Views.Save(_viewName, view);
+        tab.View = view;
+        Views.Save(tab.ViewName, view);
 
         static SavedFunction? Named(FunctionInfo? f) => f is null ? null : new SavedFunction(f.Name, f.Module);
     }
@@ -93,7 +93,7 @@ public sealed partial class MainViewModel
     private async Task<ProfileComparison?> LoadSavedBaselineAsync(Profile profile, string name)
     {
         // A recording that's opened again keeps its current view, which is saved after this.
-        var path = name == _viewName ? BaselinePath : Views.Load<RecordingView>(name)?.Baseline;
+        var path = name == _tab?.ViewName ? BaselinePath : Views.Load<RecordingView>(name)?.Baseline;
         if (path is null || !File.Exists(path)) return null;
         try { return await Task.Run(async () => new ProfileComparison(profile, await ProfileLoader.LoadAsync(path, false))); }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { return null; }
@@ -115,8 +115,8 @@ public sealed partial class MainViewModel
                 { Filter = (ThreadOf(view.FunctionThread), view.FunctionRecursive, view.FunctionTimelineRange) };
         // The same as after changing a filter: this selects what was chosen, or says that it's hidden.
         RebuildFunctions();
-        if (TimelineRange is not null) SetSummary(profile, ProfileSummary.Build(profile, TimelineRange.ToTime()));
-        else if (IsComparing) ShowSummary();
+        if (TimelineRange is not null) SetSummary(ProfileSummary.Build(profile, TimelineRange.ToTime()));
+        else ShowSummary();
 
         if (SelectedFunction is not null)
         {

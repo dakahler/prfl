@@ -27,7 +27,7 @@ public sealed partial class MainViewModel
         NotifyFrame();
         if (_loading || _profile is not { } profile) return;
         RebuildFunctions();
-        SetSummary(profile, ProfileSummary.Build(profile, value?.ToTime()));
+        SetSummary(ProfileSummary.Build(profile, value?.ToTime()));
     }
 
     [RelayCommand]

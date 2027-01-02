@@ -83,7 +83,9 @@ New recordings are saved automatically, and **Open…** starts in the folder tha
 - macOS: `~/Library/Application Support/prfl/Recordings`
 - Windows: `%LOCALAPPDATA%\prfl\Recordings`
 
-Until a recording is open, the start page lists your recent recordings. Click one to open it. You can also start a recording or import a profile from there.
+Each recording opens in its own tab at the top, including new ones you make. Opening one that's open already goes to its tab. Close a tab with its **×**, a middle click, or Ctrl+W (Cmd+W on a Mac). Ctrl+Tab goes to the next one. Tabs aren't opened again after you quit prfl, but each recording still opens the way you left it.
+
+While no recording is open, the start page lists your recent recordings. Click one to open it. You can also start a recording or import a profile from there.
 
 **Recent** lists the last 10 recordings you recorded, opened or saved, wherever they are. Clearing the list doesn't delete them.
 
@@ -160,7 +162,7 @@ To see what a change did, open the newer recording, choose **Compare with** at t
 - **Start from the summary:** the **Summary** tab lists the functions of your program that changed most, and shows the earlier values next to the other numbers. On the bars, a line marks the earlier share. A share can also change because something else got faster or slower.
 - **Small differences** are normal between two recordings of the same program, above all for functions with few calls.
 
-Functions are matched by name, so one that was renamed counts as new, and one that's only in the baseline isn't listed. Threads are matched by name too. A selected time range only applies to the open recording. The calls, the call stack and the code are always those of the open recording. To look at the other one, choose **Swap the two recordings** in the same menu.
+Functions are matched by name, so one that was renamed counts as new, and one that's only in the baseline isn't listed. Threads are matched by name too. A selected time range only applies to the open recording. The calls, the call stack and the code are always those of the open recording. To look at the other one, choose **Swap the two recordings** in the same menu, or open it in another tab.
 
 ## See the time on each line
 

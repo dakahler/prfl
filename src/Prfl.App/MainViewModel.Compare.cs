@@ -38,15 +38,19 @@ public sealed partial class MainViewModel
     /// <summary>Compares the open recording with another, which becomes the baseline.</summary>
     public async Task CompareAsync(string path)
     {
-        if (_profile is not { } profile || IsBusy) return;
+        if (_tab is not { } tab || IsBusy) return;
+        var profile = tab.Profile;
+        path = ProfileLoader.ProfileFor(path);
+        var loaded = FindTab(path)?.Profile;
         Error = null;
         IsBusy = true;
         var oldStatus = Status;
         Status = $"Loading {Path.GetFileName(path)}…";
         try
         {
-            var comparison = await Task.Run(async () => new ProfileComparison(profile, await ProfileLoader.LoadAsync(ProfileLoader.ProfileFor(path), false)));
-            if (_profile != profile) return;
+            var comparison = await Task.Run(async () => new ProfileComparison(profile, loaded ?? await ProfileLoader.LoadAsync(path, false), path));
+            tab.Comparison = comparison;
+            if (_profile != profile) return; // Its tab will show it.
             SetBaseline(comparison);
             RebuildFunctions();
             ShowSummary();
@@ -65,18 +69,19 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void StopComparing()
     {
+        if (_tab is not null) _tab.Comparison = null;
         SetBaseline(null);
         RebuildFunctions();
         ShowSummary();
     }
 
-    /// <summary>Opens the baseline, and compares it with the recording that was open.</summary>
+    /// <summary>Shows the baseline in this tab, and compares it with the recording that was there. If it has a tab already, goes there.</summary>
     public async Task SwapAsync()
     {
         if (BaselinePath is not { } baseline || IsBusy) return;
         var old = _path;
         var function = SelectedFunction?.Function;
-        if (!await OpenAsync(baseline)) return;
+        if (!await OpenAsync(baseline, into: _tab)) return;
         await CompareAsync(old);
         // Keep looking at the same function.
         if (function is not null && _allFunctions.FirstOrDefault(f => f.Name == function.Name && f.Module == function.Module) is { } same) SelectedFunction = same;
@@ -85,7 +90,7 @@ public sealed partial class MainViewModel
     private void SetBaseline(ProfileComparison? comparison)
     {
         _comparison = comparison;
-        BaselinePath = comparison?.Baseline.Path;
+        BaselinePath = comparison?.BaselinePath;
         // Bars are as high as their share of calls while comparing, so this was chosen for another chart.
         HeightShare = 1;
         foreach (var name in (string[])[nameof(IsComparing), nameof(BaselineName), nameof(BaselinePath), nameof(CompareText), nameof(CompareTip), nameof(HistogramTitle), nameof(OwnName)])

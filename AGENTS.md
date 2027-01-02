@@ -82,7 +82,9 @@ An imported recording has no operating system name, so the Summary tab leaves ou
 
 ## How views are remembered
 
-`SavedViews` keeps one JSON file for each recording, named after a hash of the recording's size, start and end. `MainViewModel.SaveView` runs every three seconds, before another recording opens, and when the window closes. `OpenAsync` restores the view, so every way of opening a recording does. When you add something the user can change, add it to `RecordingView` and to `A_recording_looks_the_same_when_opened_again`. Functions are saved by name, because their numbers can change.
+`SavedViews` keeps one JSON file for each recording, named after a hash of the recording's size, start and end. `MainViewModel.SaveView` runs every three seconds, when another tab is shown or this one closes, and when the window closes. `OpenAsync` restores the view, so every way of opening a recording does.
+
+There's one `MainViewModel` for all tabs, and it has what the shown tab needs. A `RecordingTab` keeps the loaded recording, its comparison, its message and its `RecordingView`. `ShowTab` saves the view of the tab it leaves and restores the other's, so **anything missing from `RecordingView` is lost when switching tabs**, not only after quitting. After an `await`, the shown tab may be another one. Keep the tab in a variable from before it, as `CompareAsync` and `SaveAs` do. When you add something the user can change, add it to `RecordingView` and to `A_recording_looks_the_same_when_opened_again`. Functions are saved by name, because their numbers can change.
 
 Running the app always uses the real data folder on macOS, even with another `HOME`.
 

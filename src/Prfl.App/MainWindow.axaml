@@ -30,6 +30,19 @@
     </DataTemplate>
   </Window.Resources>
   <DockPanel Margin="12">
+    <TabStrip Name="FileTabs" Classes="files" DockPanel.Dock="Top" Margin="0,0,0,10" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}" IsVisible="{Binding HasTabs}"
+              AutomationProperties.Name="Open recordings">
+      <TabStrip.ItemsPanel><ItemsPanelTemplate><app:ShrinkPanel /></ItemsPanelTemplate></TabStrip.ItemsPanel>
+      <TabStrip.ItemTemplate>
+        <DataTemplate x:DataType="app:RecordingTab">
+          <DockPanel Background="Transparent" ToolTip.Tip="{Binding Path}">
+            <Button DockPanel.Dock="Right" Classes="clear" Command="{Binding $parent[Window].((app:MainViewModel)DataContext).CloseTabCommand}" CommandParameter="{Binding}"
+                    ToolTip.Tip="Close" AutomationProperties.Name="Close"><Path Data="M0,0 L8,8 M8,0 L0,8" StrokeThickness="1.4" Stroke="{DynamicResource InkBrush}" /></Button>
+            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          </DockPanel>
+        </DataTemplate>
+      </TabStrip.ItemTemplate>
+    </TabStrip>
     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
         <Button Content="View in Firefox Profiler" Command="{Binding ViewTimelineCommand}"

@@ -686,6 +686,142 @@ public class UiTests
     }, TestContext.Current.CancellationToken);
 
     [Fact]
+    public Task Several_recordings_can_be_open() => InApp(async window =>
+    {
+        var vm = window.ViewModel;
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            string Make(string name, params int[] lengths)
+            {
+                var made = Path.Combine(folder.FullName, name + ".prfl");
+                File.Move(WriteProfile(folder.FullName, lengths), made);
+                return made;
+            }
+            var tabs = Find<TabStrip>(window, "FileTabs");
+            TabStripItem Tab(string name) => tabs.GetVisualDescendants().OfType<TabStripItem>().Single(t => ((RecordingTab)t.DataContext!).Name == name);
+            string Names() => string.Join(' ', vm.Tabs.Select(t => t == vm.SelectedTab ? $"[{t.Name}]" : t.Name));
+            async Task Click(string name, MouseButton button = MouseButton.Left, bool close = false)
+            {
+                Visual target = close ? Tab(name).GetVisualDescendants().OfType<Button>().Single() : Tab(name);
+                var point = target.TranslatePoint(new Point(target.Bounds.Width * (close ? 0.5 : 0.3), target.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(point, button);
+                window.MouseUp(point, button);
+                await Settle();
+            }
+            // The first tab is left with a selection, a zoom and a sorted list.
+            Assert.Equal("[tiny]", Names());
+            Pick(window, "work");
+            vm.Zoom = new(1, 9);
+            vm.SelectedCall = vm.Calls[2];
+            vm.TimelineRange = new(0, 30);
+            Find<DataGrid>(window, "FunctionGrid").Columns[0].Sort(System.ComponentModel.ListSortDirection.Descending);
+            await Settle();
+            object?[] State() => [vm.Title, vm.SelectedFunction?.Name, vm.Zoom, vm.SelectedCall?.StartMs, vm.TimelineRange, vm.ViewIndex, vm.Calls.Count, vm.Error, vm.SummaryFacts[1].Value,
+                Find<DataGrid>(window, "FunctionGrid").CollectionView.SortDescriptions.FirstOrDefault()?.Direction];
+            var first = State();
+
+            await vm.OpenAsync(Make("second", 2, 2, 7));
+            await Settle();
+            Assert.Equal("tiny [second]", Names());
+            Assert.Equal(("second.prfl – prfl", null, null), (vm.Title, vm.SelectedFunction, vm.TimelineRange));
+            vm.Error = "Something about the second.";
+            await vm.CompareAsync(vm.Tabs[0].Path);
+            vm.Error = "Something about the second.";
+            Pick(window, "other");
+            await Settle();
+            var second = State();
+            SaveScreenshot(window, "tabs.png");
+
+            // Going back and forth changes nothing, and reads nothing.
+            var profile = vm.Profile;
+            await Click("tiny");
+            Assert.Equal("[tiny] second", Names());
+            Assert.Equal(first, State());
+            Assert.False(vm.IsComparing);
+            await Click("second");
+            Assert.Equal(second, State());
+            Assert.Equal((vm.Tabs[0].Path, profile), (vm.BaselinePath, vm.Profile));
+
+            // Opening one that's open shows its tab, but a changed file is read again.
+            await vm.OpenAsync(vm.Tabs[0].Path);
+            Assert.Equal("[tiny] second", Names());
+            Assert.Equal(first[..^1], State()[..^1]);
+            var old = vm.Profile;
+            File.SetLastWriteTimeUtc(vm.Tabs[0].Path, DateTime.UtcNow.AddMinutes(1));
+            await vm.OpenAsync(vm.Tabs[0].Path);
+            Assert.Equal("[tiny] second", Names());
+            Assert.NotSame(old, vm.Profile);
+            Assert.Equal("work", vm.SelectedFunction?.Name);
+
+            // Closing another tab doesn't change what's shown.
+            await vm.OpenAsync(Make("third", 3));
+            await vm.OpenAsync(Make("fourth", 4));
+            await Settle();
+            Assert.Equal("tiny second third [fourth]", Names());
+            await Click("second", MouseButton.Middle);
+            Assert.Equal("tiny third [fourth]", Names());
+            await Click("tiny", close: true);
+            Assert.Equal("third [fourth]", Names());
+            await vm.OpenAsync(Make("fifth", 5));
+            await Click("fourth");
+            // Closing the one that's shown goes to the next, or else the previous.
+            await Click("fourth", close: true);
+            Assert.Equal("third [fifth]", Names());
+            var keys = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+            window.KeyPress(Key.Tab, RawInputModifiers.Control, PhysicalKey.Tab, null);
+            Assert.Equal("[third] fifth", Names());
+            window.KeyPress(Key.Tab, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.Tab, null);
+            Assert.Equal("third [fifth]", Names());
+            window.KeyPress(Key.W, keys, PhysicalKey.W, "w");
+            await Settle();
+            Assert.Equal("[third]", Names());
+
+            // Without any, the start page is back.
+            Pick(window, "work");
+            await Click("third", MouseButton.Middle);
+            Assert.Equal(("", false, "prfl", 0, 0), (Names(), vm.HasProfile, vm.Title, vm.Functions.Count, vm.Calls.Count));
+            Assert.True(Find<Border>(window, "StartPage").IsEffectivelyVisible);
+            Assert.False(tabs.IsEffectivelyVisible);
+            Assert.Contains("third", vm.RecentRows!.Select(r => r.Name));
+            SaveScreenshot(window, "tabs-none.png");
+
+            // Closing a tab saved how it was shown.
+            await vm.OpenAsync(Path.Combine(folder.FullName, "third.prfl"));
+            Assert.Equal(("[third]", "work"), (Names(), vm.SelectedFunction?.Name));
+            for (var i = 0; i < 12; i++) await vm.OpenAsync(Make($"a-rather-long-name-{i}", 2));
+            await Settle();
+            SaveScreenshot(window, "tabs-many.png");
+            Assert.All(tabs.GetVisualDescendants().OfType<TabStripItem>(), t =>
+            {
+                Assert.InRange(t.Bounds.Width, 60, 120);
+                Assert.InRange(t.Bounds.Right, 60, tabs.Bounds.Width + 1); // Rounded to whole pixels.
+            });
+        }
+        finally { folder.Delete(true); }
+    });
+
+    [Fact]
+    public Task Switching_tabs_is_quick() => InApp(async window =>
+    {
+        var vm = window.ViewModel;
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            await vm.CompareAsync(DoomTests.RecordingPath);
+            await vm.OpenAsync(WriteProfile(folder.FullName));
+            vm.SelectedTab = vm.Tabs[0];
+            vm.SelectedTab = vm.Tabs[1];
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            vm.SelectedTab = vm.Tabs[0];
+            Console.WriteLine($"Switched in {clock.ElapsedMilliseconds} ms");
+            Assert.True(vm.IsComparing);
+            Assert.InRange(clock.ElapsedMilliseconds, 0, 2000);
+        }
+        finally { folder.Delete(true); }
+    }, DoomTests.RecordingPath);
+
+    [Fact]
     public Task Recent_recordings_can_be_reopened() => InApp(async window =>
     {
         var vm = window.ViewModel;

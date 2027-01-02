@@ -80,7 +80,7 @@ public static partial class ProfileLoader
     }
 
     /// <summary>Most Mac and Windows disks ignore case in names, but not all.</summary>
-    private static bool IsSameFile(string a, string b)
+    public static bool IsSameFile(string a, string b)
     {
         (a, b) = (Path.GetFullPath(a), Path.GetFullPath(b));
         if (a == b) return true;

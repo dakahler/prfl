@@ -8,12 +8,15 @@ public sealed class ProfileComparison
     private readonly Profile _profile;
 
     public Profile Baseline { get; }
+    /// <summary>Where the baseline is now. It may have been loaded from somewhere else before it was saved there.</summary>
+    public string BaselinePath { get; }
     public ProfileSummary BaselineSummary { get; }
     public IReadOnlyList<ProgramLoop> BaselineLoops { get; }
 
-    public ProfileComparison(Profile profile, Profile baseline)
+    public ProfileComparison(Profile profile, Profile baseline, string? baselinePath = null)
     {
         (_profile, Baseline) = (profile, baseline);
+        BaselinePath = baselinePath ?? baseline.Path;
         (BaselineSummary, BaselineLoops) = (ProfileSummary.Build(baseline), LoopFinder.Find(baseline));
         foreach (var f in baseline.Functions)
         {
