@@ -15,8 +15,9 @@ A release has a `.dmg` for Macs with Apple silicon, one for Intel Macs, and a `.
 For each release:
 
 1. Change the number in `VERSION`.
-2. Commit and push. Publishing stops if there are changes that aren't on GitHub.
-3. Run `packaging/release.py publish`. This adds the tag, such as `v1.0.0`.
+2. In `release-notes.md`, replace what's new with the changes since the last release.
+3. Commit and push. Publishing stops if there are changes that aren't on GitHub.
+4. Run `packaging/release.py publish`. This adds the tag, such as `v1.0.0`.
 
 ## Set up once
 
